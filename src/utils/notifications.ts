@@ -78,6 +78,16 @@ export async function syncNativeNotifications(
     const perm = await LocalNotifications.checkPermissions();
     if (perm.display !== 'granted') return;
 
+    // Ensure a high-importance channel exists so Android 8+ shows heads-up banners with sound
+    await LocalNotifications.createChannel({
+      id: 'sakura-reminders',
+      name: 'Sakura Study Reminders',
+      description: 'Daily and timetable-synced study alerts',
+      importance: 5,
+      visibility: 1,
+      vibration: true,
+    }).catch(() => {});
+
     const pending = await LocalNotifications.getPending();
     if (pending.notifications.length > 0) {
       await LocalNotifications.cancel({ notifications: pending.notifications });
@@ -94,6 +104,7 @@ export async function syncNativeNotifications(
           id: hashToId(`daily-${rem.id}-${day}`),
           title: `${rem.emoji} ${rem.title}`,
           body: rem.note || 'Daily Sakura Study reminder',
+          channelId: 'sakura-reminders',
           schedule: {
             on: { weekday: day + 1, hour, minute },
             repeats: true,
@@ -123,6 +134,7 @@ export async function syncNativeNotifications(
         id: hashToId(`tt-${block.id}`),
         title: `${block.emoji} ${block.subject} ${lead}`,
         body: block.room ? `${block.startTime}–${block.endTime} · ${block.room}` : `${block.startTime}–${block.endTime}`,
+        channelId: 'sakura-reminders',
         schedule: {
           on: { weekday: weekday + 1, hour, minute },
           repeats: true,
