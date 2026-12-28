@@ -22,6 +22,7 @@ interface TimetableViewProps {
   onUpdateBlockLeadTime: (id: string, mins: number) => void;
   onDeleteBlock: (id: string) => void;
   onTestAlert: (title: string, subtitle: string, source: 'timetable' | 'daily') => void;
+  onBackgroundTest?: () => void;
 }
 
 const LEAD_OPTIONS = [0, 5, 10, 15, 30];
@@ -40,6 +41,7 @@ export const TimetableView: React.FC<TimetableViewProps> = ({
   onUpdateBlockLeadTime,
   onDeleteBlock,
   onTestAlert,
+  onBackgroundTest,
 }) => {
   const [selectedDay, setSelectedDay] = useState<number>(nowTick.getDay());
   const [viewMode, setViewMode] = useState<'day' | 'week' | 'alerts'>('day');
@@ -499,8 +501,18 @@ export const TimetableView: React.FC<TimetableViewProps> = ({
               <strong style={{ fontSize: '0.88rem' }}>Auto-Synced Timetable Alerts</strong>
             </div>
             <div className="muted" style={{ fontSize: '0.75rem' }}>
-              Every alert below is automatically generated from your weekly timetable and updated instantly whenever you edit a class time or lead reminder!
+              Every alert below is automatically generated from your weekly timetable and synced to Android Alarms whenever you edit a class time or lead reminder!
             </div>
+            {onBackgroundTest && (
+              <button
+                type="button"
+                className="btn-primary"
+                style={{ marginTop: 10, padding: '8px 14px', fontSize: '0.76rem' }}
+                onClick={onBackgroundTest}
+              >
+                <BellRing size={14} /> Test Closed-App Alert (10s)
+              </button>
+            )}
           </div>
 
           <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>

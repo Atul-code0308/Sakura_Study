@@ -10,11 +10,34 @@ function hashToId(input: string): number {
   return Math.abs(hash % 900000) + 1000;
 }
 
+const TIMER_NOTIF_ID = 999001;
+const TEST_NOTIF_ID = 999002;
+const SAKURA_CHANNEL_ID = 'sakura-reminders';
+
+export async function checkNotificationPermission(): Promise<boolean> {
+  try {
+    if (Capacitor.isNativePlatform()) {
+      const res = await LocalNotifications.checkPermissions();
+      return res.display === 'granted';
+    }
+    if ('Notification' in window) {
+      return Notification.permission === 'granted';
+    }
+  } catch {
+    // ignore
+  }
+  return false;
+}
+
 export async function requestNotificationPermission(): Promise<boolean> {
   try {
     if (Capacitor.isNativePlatform()) {
       const res = await LocalNotifications.requestPermissions();
-      return res.display === 'granted';
+      if (res.display === 'granted') {
+        await ensureSakuraChannel();
+        return true;
+      }
+      return false;
     }
     if ('Notification' in window) {
       if (Notification.permission === 'granted') return true;
@@ -26,6 +49,100 @@ export async function requestNotificationPermission(): Promise<boolean> {
     // ignore
   }
   return false;
+}
+
+export async function requestExactAlarmPermissionIfNeeded(): Promise<boolean> {
+  if (!Capacitor.isNativePlatform()) return true;
+  try {
+    const status = await LocalNotifications.checkExactNotificationSetting();
+    if (status.exact_alarm === 'granted') return true;
+    const updated = await LocalNotifications.changeExactNotificationSetting();
+    return updated.exact_alarm === 'granted';
+  } catch {
+    return true;
+  }
+}
+
+async function ensureSakuraChannel() {
+  if (!Capacitor.isNativePlatform()) return;
+  await LocalNotifications.createChannel({
+    id: SAKURA_CHANNEL_ID,
+    name: 'Sakura Study Reminders',
+    description: 'Daily, timer, and timetable-synced study alerts',
+    importance: 5,
+    visibility: 1,
+    vibration: true,
+  }).catch(() => {});
+}
+
+export async function scheduleTimerNotification(remainingSec: number, isBreak: boolean) {
+  if (!Capacitor.isNativePlatform() || remainingSec <= 0) return;
+  try {
+    const perm = await LocalNotifications.checkPermissions();
+    if (perm.display !== 'granted') return;
+    await ensureSakuraChannel();
+    await LocalNotifications.cancel({ notifications: [{ id: TIMER_NOTIF_ID }] }).catch(() => {});
+    const fireAt = new Date(Date.now() + remainingSec * 1000);
+    await LocalNotifications.schedule({
+      notifications: [
+        {
+          id: TIMER_NOTIF_ID,
+          title: isBreak ? '✨ Break finished!' : '🌸 Focus session complete!',
+          body: isBreak ? 'Ready to blossom back into focus?' : 'Great job! Take a cozy little break.',
+          channelId: SAKURA_CHANNEL_ID,
+          schedule: {
+            at: fireAt,
+            allowWhileIdle: true,
+          },
+        },
+      ],
+    });
+  } catch {
+    // ignore
+  }
+}
+
+export async function cancelTimerNotification() {
+  if (!Capacitor.isNativePlatform()) return;
+  try {
+    await LocalNotifications.cancel({ notifications: [{ id: TIMER_NOTIF_ID }] });
+  } catch {
+    // ignore
+  }
+}
+
+export async function scheduleBackgroundTestNotification(): Promise<'native' | 'web' | 'denied'> {
+  const granted = await requestNotificationPermission();
+  if (!granted) return 'denied';
+
+  if (Capacitor.isNativePlatform()) {
+    await ensureSakuraChannel();
+    await requestExactAlarmPermissionIfNeeded();
+    await LocalNotifications.cancel({ notifications: [{ id: TEST_NOTIF_ID }] }).catch(() => {});
+    await LocalNotifications.schedule({
+      notifications: [
+        {
+          id: TEST_NOTIF_ID,
+          title: '🌸 Sakura Study Background Test',
+          body: 'Yay! Notifications work even when the app is closed!',
+          channelId: SAKURA_CHANNEL_ID,
+          schedule: {
+            at: new Date(Date.now() + 10 * 1000),
+            allowWhileIdle: true,
+          },
+        },
+      ],
+    });
+    return 'native';
+  }
+
+  window.setTimeout(() => {
+    void showBrowserNotification(
+      '🌸 Sakura Study Test Alert',
+      'Browser notification fired! For closed-app alarms, use the Android APK.'
+    );
+  }, 10 * 1000);
+  return 'web';
 }
 
 export async function showBrowserNotification(title: string, body: string) {
@@ -79,18 +196,14 @@ export async function syncNativeNotifications(
     if (perm.display !== 'granted') return;
 
     // Ensure a high-importance channel exists so Android 8+ shows heads-up banners with sound
-    await LocalNotifications.createChannel({
-      id: 'sakura-reminders',
-      name: 'Sakura Study Reminders',
-      description: 'Daily and timetable-synced study alerts',
-      importance: 5,
-      visibility: 1,
-      vibration: true,
-    }).catch(() => {});
+    await ensureSakuraChannel();
 
     const pending = await LocalNotifications.getPending();
-    if (pending.notifications.length > 0) {
-      await LocalNotifications.cancel({ notifications: pending.notifications });
+    const toCancel = pending.notifications.filter(
+      (n) => n.id !== TIMER_NOTIF_ID && n.id !== TEST_NOTIF_ID
+    );
+    if (toCancel.length > 0) {
+      await LocalNotifications.cancel({ notifications: toCancel });
     }
 
     const notifications: Parameters<typeof LocalNotifications.schedule>[0]['notifications'] = [];

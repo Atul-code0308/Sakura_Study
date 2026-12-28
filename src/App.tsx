@@ -33,7 +33,12 @@ import {
 } from './utils/storage';
 import { studyAudio } from './utils/audioEngine';
 import {
+  cancelTimerNotification,
+  checkNotificationPermission,
+  requestExactAlarmPermissionIfNeeded,
   requestNotificationPermission,
+  scheduleBackgroundTestNotification,
+  scheduleTimerNotification,
   showBrowserNotification,
   subtractMinutes,
   syncNativeNotifications,
@@ -117,7 +122,12 @@ export function App() {
 
   // Sync native Capacitor Local Notifications whenever reminders or timetable change
   useEffect(() => {
-    syncNativeNotifications(reminders, timetable);
+    void checkNotificationPermission().then((granted) => {
+      setNotifEnabled(granted);
+      if (granted) {
+        void syncNativeNotifications(reminders, timetable);
+      }
+    });
   }, [reminders, timetable]);
 
   const triggerAlert = useCallback(
@@ -185,43 +195,63 @@ export function App() {
     return () => window.clearInterval(id);
   }, [reminders, timetable, triggerAlert]);
 
-  // Focus Timer interval
-  useEffect(() => {
-    if (!timerRunning) return;
-    const id = window.setInterval(() => {
-      setTimerRemainingSec((prev) => {
-        if (prev <= 1) {
-          // Finished!
-          if (stopMusicOnTimerEnd && musicPlaying) {
-            studyAudio.stop();
-            setMusicPlaying(false);
-          }
+  const timerEndAtRef = useRef<number | null>(null);
 
-          if (timerMode === 'pomodoro' || timerMode === 'custom') {
-            setSessionsToday((s) => s + 1);
-            triggerAlert('🌸 Focus session complete!', 'Great job! Take a cozy little break.', 'timer');
-            if (autoSwitch) {
-              setTimerMode('short');
-              setTimerTotalSec(MODE_SECONDS.short);
-              setTimerRunning(false);
-              return MODE_SECONDS.short;
-            }
-          } else {
-            triggerAlert('✨ Break finished!', 'Ready to blossom back into focus?', 'timer');
-            if (autoSwitch) {
-              setTimerMode('pomodoro');
-              setTimerTotalSec(MODE_SECONDS.pomodoro);
-              setTimerRunning(false);
-              return MODE_SECONDS.pomodoro;
-            }
-          }
-          setTimerRunning(false);
-          return 0;
+  // Focus Timer interval (wall-clock accurate + schedules native Android alarm for closed-app alerts!)
+  useEffect(() => {
+    if (!timerRunning) {
+      timerEndAtRef.current = null;
+      void cancelTimerNotification();
+      return;
+    }
+
+    const isBreak = timerMode === 'short' || timerMode === 'long';
+    timerEndAtRef.current = Date.now() + timerRemainingSec * 1000;
+    void scheduleTimerNotification(timerRemainingSec, isBreak);
+
+    const id = window.setInterval(() => {
+      const endAt = timerEndAtRef.current;
+      const nextRemaining = endAt ? Math.max(0, Math.ceil((endAt - Date.now()) / 1000)) : 0;
+
+      if (nextRemaining <= 0) {
+        window.clearInterval(id);
+        timerEndAtRef.current = null;
+        void cancelTimerNotification();
+
+        if (stopMusicOnTimerEnd && musicPlaying) {
+          studyAudio.stop();
+          setMusicPlaying(false);
         }
-        return prev - 1;
-      });
-    }, 1000);
+
+        if (timerMode === 'pomodoro' || timerMode === 'custom') {
+          setSessionsToday((s) => s + 1);
+          triggerAlert('🌸 Focus session complete!', 'Great job! Take a cozy little break.', 'timer');
+          if (autoSwitch) {
+            setTimerMode('short');
+            setTimerTotalSec(MODE_SECONDS.short);
+            setTimerRemainingSec(MODE_SECONDS.short);
+            setTimerRunning(false);
+            return;
+          }
+        } else {
+          triggerAlert('✨ Break finished!', 'Ready to blossom back into focus?', 'timer');
+          if (autoSwitch) {
+            setTimerMode('pomodoro');
+            setTimerTotalSec(MODE_SECONDS.pomodoro);
+            setTimerRemainingSec(MODE_SECONDS.pomodoro);
+            setTimerRunning(false);
+            return;
+          }
+        }
+        setTimerRemainingSec(0);
+        setTimerRunning(false);
+        return;
+      }
+
+      setTimerRemainingSec(nextRemaining);
+    }, 500);
     return () => window.clearInterval(id);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [timerRunning, timerMode, autoSwitch, stopMusicOnTimerEnd, musicPlaying, triggerAlert]);
 
   // Stopwatch high-precision ticker
@@ -308,16 +338,46 @@ export function App() {
     const granted = await requestNotificationPermission();
     setNotifEnabled(granted);
     if (granted) {
+      await requestExactAlarmPermissionIfNeeded();
       await syncNativeNotifications(reminders, timetable);
-      triggerAlert('🔔 Alerts enabled!', 'Sakura Study will gently remind you on time.', 'daily');
+      triggerAlert('🔔 Alerts enabled!', 'Reminders & timer alarms will now fire even when closed.', 'daily');
     } else if (typeof Notification !== 'undefined' && Notification.permission === 'denied') {
       triggerAlert(
         '🔕 Notifications blocked',
-        'Please allow notifications for this site/app in Chrome or Android Settings → Notifications.',
+        'Please allow notifications & Alarms in Android Settings → Apps → Sakura Study.',
         'daily'
       );
     } else {
       triggerAlert('🌸 In-app alerts ready!', 'Cute sound + popup alerts work while this app is open.', 'daily');
+    }
+  };
+
+  const handleBackgroundTest = async () => {
+    const result = await scheduleBackgroundTestNotification();
+    if (result === 'native') {
+      setNotifEnabled(true);
+      setActiveAlert({
+        id: `${Date.now()}`,
+        title: '⏳ 10s Test Scheduled!',
+        subtitle: 'Close/lock Sakura Study right now — Android will ring in 10 seconds!',
+        source: 'daily',
+        timestamp: Date.now(),
+      });
+    } else if (result === 'web') {
+      setNotifEnabled(true);
+      setActiveAlert({
+        id: `${Date.now()}`,
+        title: '⏳ 10s Browser Test Scheduled',
+        subtitle: 'Keep the browser running to see the alert. For closed-app alarms, use the APK.',
+        source: 'daily',
+        timestamp: Date.now(),
+      });
+    } else {
+      triggerAlert(
+        '🔕 Notifications blocked',
+        'Tap Allow in Android Settings → Apps → Sakura Study → Notifications.',
+        'daily'
+      );
     }
   };
 
@@ -529,6 +589,7 @@ export function App() {
               }
               onDeleteBlock={(id) => setTimetable((prev) => prev.filter((b) => b.id !== id))}
               onTestAlert={(title, subtitle, source) => triggerAlert(title, subtitle, source)}
+              onBackgroundTest={handleBackgroundTest}
             />
           )}
         </main>
