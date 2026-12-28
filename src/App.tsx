@@ -310,6 +310,12 @@ export function App() {
     if (granted) {
       await syncNativeNotifications(reminders, timetable);
       triggerAlert('🔔 Alerts enabled!', 'Sakura Study will gently remind you on time.', 'daily');
+    } else if (typeof Notification !== 'undefined' && Notification.permission === 'denied') {
+      triggerAlert(
+        '🔕 Notifications blocked',
+        'Please allow notifications for this site/app in Chrome or Android Settings → Notifications.',
+        'daily'
+      );
     } else {
       triggerAlert('🌸 In-app alerts ready!', 'Cute sound + popup alerts work while this app is open.', 'daily');
     }

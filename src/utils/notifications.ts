@@ -28,13 +28,39 @@ export async function requestNotificationPermission(): Promise<boolean> {
   return false;
 }
 
-export function showBrowserNotification(title: string, body: string) {
+export async function showBrowserNotification(title: string, body: string) {
+  if (Capacitor.isNativePlatform()) return;
+  if (!('Notification' in window) || Notification.permission !== 'granted') return;
+
+  const options: NotificationOptions = {
+    body,
+    icon: '/icon.svg',
+    badge: '/icon.svg',
+    tag: `sakura-${Date.now()}`,
+    requireInteraction: false,
+  };
+
+  // Android Chrome & installed PWAs require ServiceWorkerRegistration.showNotification()
   try {
-    if (!Capacitor.isNativePlatform() && 'Notification' in window && Notification.permission === 'granted') {
-      new Notification(title, { body, icon: '/icon.svg' });
+    if ('serviceWorker' in navigator) {
+      const reg = await navigator.serviceWorker.ready;
+      if (reg && typeof reg.showNotification === 'function') {
+        await reg.showNotification(title, {
+          ...options,
+          vibrate: [180, 90, 180],
+        } as NotificationOptions & { vibrate?: number[] });
+        return;
+      }
     }
   } catch {
-    // ignore
+    // fallback below
+  }
+
+  // Fallback for desktop browsers without an active service worker
+  try {
+    new Notification(title, options);
+  } catch {
+    // ignore on platforms that forbid the Notification constructor
   }
 }
 
