@@ -28,6 +28,106 @@
   --radius-pill: 999px;
 }
 
+/* Matcha Cafe Theme */
+.app-stage[data-theme='matcha'] {
+  --bg-cream: #F5FBF8;
+  --bg-blush: #E7F5EE;
+  --sakura: #66B89A;
+  --sakura-soft: #9ED8C1;
+  --sakura-pale: #E2F4EC;
+  --sakura-deep: #2C7A5F;
+  --lavender: #F2C99B;
+  --lavender-soft: #FFF1DF;
+  --lavender-deep: #965D28;
+  --border-soft: #CFE8DC;
+  --shadow-cute: 0 8px 24px -10px rgba(44, 122, 95, 0.2), 0 2px 6px rgba(150, 93, 40, 0.05);
+  --shadow-pill: 0 6px 18px -6px rgba(102, 184, 154, 0.45);
+  background:
+    radial-gradient(circle at 12% 10%, #DCF3E9 0%, transparent 40%),
+    radial-gradient(circle at 88% 18%, #FFF0D9 0%, transparent 38%),
+    #F5FBF8;
+}
+
+.app-stage[data-theme='matcha'] .phone-shell {
+  background: linear-gradient(180deg, #FBFDFC 0%, #F1F9F5 52%, #FFF9F0 100%);
+}
+
+.app-stage[data-theme='matcha'] .btn-primary {
+  background: linear-gradient(135deg, #74C7A9 0%, #4BA383 100%);
+}
+
+.app-stage[data-theme='matcha'] .nav-item.active {
+  background: linear-gradient(135deg, #DFF4EB, #FFF1DF);
+}
+
+/* Starry Lavender Theme */
+.app-stage[data-theme='lavender'] {
+  --bg-cream: #F8F5FF;
+  --bg-blush: #EFEAFF;
+  --sakura: #A388F5;
+  --sakura-soft: #C8B6FF;
+  --sakura-pale: #EDE6FF;
+  --sakura-deep: #6246B8;
+  --lavender: #F5DA82;
+  --lavender-soft: #FFF7D6;
+  --lavender-deep: #8A6B12;
+  --border-soft: #DFD4FA;
+  --shadow-cute: 0 8px 24px -10px rgba(98, 70, 184, 0.2), 0 2px 6px rgba(244, 196, 78, 0.08);
+  --shadow-pill: 0 6px 18px -6px rgba(163, 136, 245, 0.48);
+  background:
+    radial-gradient(circle at 12% 10%, #E9E0FF 0%, transparent 40%),
+    radial-gradient(circle at 88% 18%, #FFF6CE 0%, transparent 38%),
+    #F8F5FF;
+}
+
+.app-stage[data-theme='lavender'] .phone-shell {
+  background: linear-gradient(180deg, #FCFAFF 0%, #F3EEFF 52%, #FFFBEC 100%);
+}
+
+.app-stage[data-theme='lavender'] .btn-primary {
+  background: linear-gradient(135deg, #B29BFF 0%, #8A6BE8 100%);
+}
+
+.app-stage[data-theme='lavender'] .nav-item.active {
+  background: linear-gradient(135deg, #ECE5FF, #FFF6D6);
+}
+
+/* Peach Milk Theme */
+.app-stage[data-theme='peach'] {
+  --bg-cream: #FFF9F5;
+  --bg-blush: #FFEEE4;
+  --sakura: #FF9F7A;
+  --sakura-soft: #FFC4AB;
+  --sakura-pale: #FFECE2;
+  --sakura-deep: #C4562D;
+  --lavender: #FFCE96;
+  --lavender-soft: #FFF3DE;
+  --lavender-deep: #965C1A;
+  --border-soft: #F7D8C8;
+  --shadow-cute: 0 8px 24px -10px rgba(196, 86, 45, 0.2), 0 2px 6px rgba(255, 196, 171, 0.14);
+  --shadow-pill: 0 6px 18px -6px rgba(255, 159, 122, 0.48);
+  background:
+    radial-gradient(circle at 12% 10%, #FFE4D4 0%, transparent 40%),
+    radial-gradient(circle at 88% 18%, #FFF2D9 0%, transparent 38%),
+    #FFF9F5;
+}
+
+.app-stage[data-theme='peach'] .phone-shell {
+  background: linear-gradient(180deg, #FFFCFA 0%, #FFF3EC 52%, #FFF9EE 100%);
+}
+
+.app-stage[data-theme='peach'] .btn-primary {
+  background: linear-gradient(135deg, #FFAE8C 0%, #F2825A 100%);
+}
+
+.app-stage[data-theme='peach'] .nav-item.active {
+  background: linear-gradient(135deg, #FFEAE0, #FFF3DE);
+}
+
+.app-stage[data-bounce='false'] .mascot-bounce {
+  animation: none;
+}
+
 * {
   box-sizing: border-box;
   -webkit-tap-highlight-color: transparent;
@@ -510,19 +610,21 @@ html, body {
 
 .nav-item {
   flex: 1;
+  min-width: 0;
   border: none;
   background: transparent;
-  padding: 7px 4px;
-  border-radius: 19px;
+  padding: 7px 2px;
+  border-radius: 17px;
   cursor: pointer;
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 3px;
+  gap: 2.5px;
   color: var(--cocoa-light);
   font-family: inherit;
-  font-size: 0.66rem;
+  font-size: 0.61rem;
   font-weight: 700;
+  white-space: nowrap;
   transition: all 0.2s cubic-bezier(0.34, 1.56, 0.64, 1);
 }
 

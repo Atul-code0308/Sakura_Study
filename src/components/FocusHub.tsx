@@ -29,6 +29,8 @@ interface FocusHubProps {
   timerRunning: boolean;
   timerSessionsToday: number;
   autoSwitch: boolean;
+  defaultFocusMin?: number;
+  defaultBreakMin?: number;
   onSelectTimerMode: (mode: FocusMode, customMinutes?: number) => void;
   onToggleTimer: () => void;
   onResetTimer: () => void;
@@ -161,13 +163,13 @@ export const FocusHub: React.FC<FocusHubProps> = (props) => {
               className={`btn-soft ${props.timerMode === 'pomodoro' ? 'sakura-active' : ''}`}
               onClick={() => props.onSelectTimerMode('pomodoro')}
             >
-              Focus 25m
+              Focus {props.defaultFocusMin ?? 25}m
             </button>
             <button
               className={`btn-soft ${props.timerMode === 'short' ? 'sakura-active' : ''}`}
               onClick={() => props.onSelectTimerMode('short')}
             >
-              Break 5m
+              Break {props.defaultBreakMin ?? 5}m
             </button>
             <button
               className={`btn-soft ${props.timerMode === 'long' ? 'sakura-active' : ''}`}

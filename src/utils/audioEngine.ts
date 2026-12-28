@@ -1,4 +1,4 @@
-import { SoundLayers } from '../types';
+import { ALERT_SOUNDS, AlertSoundId, SoundLayers } from '../types';
 
 /**
  * Zero-dependency Web Audio synthesizer for cozy offline Study Music & chimes.
@@ -12,6 +12,9 @@ class StudyAudioEngine {
   private windChimeTimer: number | null = null;
   private isPlaying = false;
   private masterVolume = 0.65;
+  private chimeVolume = 0.85;
+  private alertSound: AlertSoundId = 'cozy_alarm';
+  private activePreviewAudio: HTMLAudioElement | null = null;
   private layers: SoundLayers = {
     lofi: 0.55,
     rain: 0.35,
@@ -265,8 +268,39 @@ class StudyAudioEngine {
     });
   }
 
-  /** Play a cute sparkling bell chime for timer / reminder alerts */
-  playChime(style: 'timer' | 'reminder' | 'check' = 'reminder') {
+  setAlertPreferences(sound: AlertSoundId, volume: number) {
+    this.alertSound = sound;
+    this.chimeVolume = Math.max(0.05, Math.min(1, volume));
+  }
+
+  /** Play the user's selected loud alert WAV (or boosted Web Audio chime fallback) */
+  playChime(style: 'timer' | 'reminder' | 'check' = 'reminder', overrideSound?: AlertSoundId) {
+    const soundId = overrideSound ?? this.alertSound;
+    const vol = Math.max(0.05, Math.min(1, this.chimeVolume));
+
+    if (style !== 'check' && soundId !== 'system') {
+      const meta = ALERT_SOUNDS[soundId];
+      if (meta.file) {
+        try {
+          if (this.activePreviewAudio) {
+            this.activePreviewAudio.pause();
+            this.activePreviewAudio.currentTime = 0;
+          }
+          const audio = new Audio(`/sounds/${meta.file}`);
+          audio.volume = vol;
+          this.activePreviewAudio = audio;
+          audio.play().catch(() => this.playSynthChime(style, vol));
+          return;
+        } catch {
+          // fallback below
+        }
+      }
+    }
+
+    this.playSynthChime(style, vol);
+  }
+
+  private playSynthChime(style: 'timer' | 'reminder' | 'check', vol: number) {
     this.ensureContext();
     if (!this.ctx) return;
     const now = this.ctx.currentTime;
@@ -274,22 +308,24 @@ class StudyAudioEngine {
       style === 'check'
         ? [659.25, 880.0]
         : style === 'timer'
-        ? [523.25, 659.25, 783.99, 1046.5]
-        : [587.33, 739.99, 880.0];
+        ? [523.25, 659.25, 783.99, 1046.5, 1318.51]
+        : [587.33, 739.99, 880.0, 1174.66];
+
+    const peak = style === 'check' ? vol * 0.28 : vol * 0.65;
 
     notes.forEach((freq, i) => {
       const osc = this.ctx!.createOscillator();
       const env = this.ctx!.createGain();
-      osc.type = 'sine';
-      const t = now + i * (style === 'check' ? 0.06 : 0.14);
+      osc.type = style === 'check' ? 'sine' : 'triangle';
+      const t = now + i * (style === 'check' ? 0.06 : 0.13);
       osc.frequency.setValueAtTime(freq, t);
       env.gain.setValueAtTime(0.0001, t);
-      env.gain.exponentialRampToValueAtTime(style === 'check' ? 0.12 : 0.18, t + 0.02);
-      env.gain.exponentialRampToValueAtTime(0.0001, t + (style === 'check' ? 0.22 : 0.65));
+      env.gain.exponentialRampToValueAtTime(peak, t + 0.015);
+      env.gain.exponentialRampToValueAtTime(0.0001, t + (style === 'check' ? 0.22 : 0.72));
       osc.connect(env);
       env.connect(this.ctx!.destination);
       osc.start(t);
-      osc.stop(t + 0.7);
+      osc.stop(t + 0.78);
     });
   }
 }

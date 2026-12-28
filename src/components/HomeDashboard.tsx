@@ -6,6 +6,7 @@ import { MochiMascot } from './MochiMascot';
 import { FocusSubTab } from './FocusHub';
 
 interface HomeDashboardProps {
+  nickname: string;
   nowTick: Date;
   todos: TodoItem[];
   timetable: TimetableBlock[];
@@ -26,6 +27,7 @@ function formatTimerShort(sec: number): string {
 }
 
 export const HomeDashboard: React.FC<HomeDashboardProps> = ({
+  nickname,
   nowTick,
   todos,
   timetable,
@@ -78,7 +80,7 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
             {nowTick.toLocaleDateString(undefined, { weekday: 'long', month: 'short', day: 'numeric' })}
           </div>
           <h2 style={{ margin: '2px 0 4px', fontSize: '1.18rem', fontWeight: 700 }}>
-            {greeting}, sweetie! 🌸
+            {greeting}, {nickname.trim() || 'friend'}! 🌸
           </h2>
           <div className="muted" style={{ fontSize: '0.77rem' }}>
             {timerRunning

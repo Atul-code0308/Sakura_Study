@@ -17,6 +17,7 @@ import {
 interface TimetableViewProps {
   blocks: TimetableBlock[];
   nowTick: Date;
+  defaultLeadMinutes?: number;
   onAddBlock: (block: Omit<TimetableBlock, 'id'>) => void;
   onToggleBlockReminder: (id: string) => void;
   onUpdateBlockLeadTime: (id: string, mins: number) => void;
@@ -36,6 +37,7 @@ function toMinutes(hhmm: string): number {
 export const TimetableView: React.FC<TimetableViewProps> = ({
   blocks,
   nowTick,
+  defaultLeadMinutes = 10,
   onAddBlock,
   onToggleBlockReminder,
   onUpdateBlockLeadTime,
@@ -56,7 +58,7 @@ export const TimetableView: React.FC<TimetableViewProps> = ({
   const [color, setColor] = useState<PastelColor>('sakura');
   const [emoji, setEmoji] = useState('📚');
   const [reminderEnabled, setReminderEnabled] = useState(true);
-  const [reminderMins, setReminderMins] = useState(10);
+  const [reminderMins, setReminderMins] = useState(defaultLeadMinutes);
 
   const nowDay = nowTick.getDay();
   const nowMin = nowTick.getHours() * 60 + nowTick.getMinutes();

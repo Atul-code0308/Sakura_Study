@@ -5,6 +5,7 @@ import {
   CheckSquare,
   CalendarHeart,
   CalendarDays,
+  Settings,
   Bell,
   BellOff,
   Music,
@@ -13,6 +14,8 @@ import {
 } from 'lucide-react';
 import {
   ActiveAlert,
+  AppSettings,
+  DEFAULT_SETTINGS,
   DailyReminder,
   LapRecord,
   MonthlyGoal,
@@ -48,6 +51,7 @@ import { TasksView } from './components/TasksView';
 import { PlannerView } from './components/PlannerView';
 import { TimetableView } from './components/TimetableView';
 import { HomeDashboard } from './components/HomeDashboard';
+import { SettingsView } from './components/SettingsView';
 import { MochiMascot } from './components/MochiMascot';
 
 const MODE_SECONDS: Record<Exclude<FocusMode, 'custom'>, number> = {
@@ -84,12 +88,37 @@ export function App() {
   const [sessionsToday, setSessionsToday] = useState<number>(() =>
     loadStorage('sakura_sessions_today', 0)
   );
+  const [settings, setSettings] = useState<AppSettings>(() => ({
+    ...DEFAULT_SETTINGS,
+    ...loadStorage<Partial<AppSettings>>('sakura_settings', DEFAULT_SETTINGS),
+  }));
+
+  const updateSettings = useCallback((patch: Partial<AppSettings>) => {
+    setSettings((prev) => {
+      const next = { ...prev, ...patch };
+      if (patch.defaultFocusMin !== undefined && !timerRunningRef.current && timerModeRef.current === 'pomodoro') {
+        setTimerTotalSec(patch.defaultFocusMin * 60);
+        setTimerRemainingSec(patch.defaultFocusMin * 60);
+      }
+      if (patch.defaultBreakMin !== undefined && !timerRunningRef.current && timerModeRef.current === 'short') {
+        setTimerTotalSec(patch.defaultBreakMin * 60);
+        setTimerRemainingSec(patch.defaultBreakMin * 60);
+      }
+      return next;
+    });
+  }, []);
 
   // Timer state (lives at root so it keeps running on any tab!)
   const [timerMode, setTimerMode] = useState<FocusMode>('pomodoro');
-  const [timerTotalSec, setTimerTotalSec] = useState(MODE_SECONDS.pomodoro);
-  const [timerRemainingSec, setTimerRemainingSec] = useState(MODE_SECONDS.pomodoro);
+  const [timerTotalSec, setTimerTotalSec] = useState(() => settings.defaultFocusMin * 60);
+  const [timerRemainingSec, setTimerRemainingSec] = useState(() => settings.defaultFocusMin * 60);
   const [timerRunning, setTimerRunning] = useState(false);
+  const timerRunningRef = useRef(timerRunning);
+  const timerModeRef = useRef(timerMode);
+  useEffect(() => {
+    timerRunningRef.current = timerRunning;
+    timerModeRef.current = timerMode;
+  }, [timerRunning, timerMode]);
   const [autoSwitch, setAutoSwitch] = useState(true);
   const [stopMusicOnTimerEnd, setStopMusicOnTimerEnd] = useState(false);
 
@@ -119,21 +148,25 @@ export function App() {
   useEffect(() => saveStorage('sakura_events', events), [events]);
   useEffect(() => saveStorage('sakura_goals', goals), [goals]);
   useEffect(() => saveStorage('sakura_sessions_today', sessionsToday), [sessionsToday]);
+  useEffect(() => {
+    saveStorage('sakura_settings', settings);
+    studyAudio.setAlertPreferences(settings.alertSound, settings.chimeVolume);
+  }, [settings]);
 
-  // Sync native Capacitor Local Notifications whenever reminders or timetable change
+  // Sync native Capacitor Local Notifications whenever reminders, timetable, or alert settings change
   useEffect(() => {
     void checkNotificationPermission().then((granted) => {
       setNotifEnabled(granted);
       if (granted) {
-        void syncNativeNotifications(reminders, timetable);
+        void syncNativeNotifications(reminders, timetable, settings);
       }
     });
-  }, [reminders, timetable]);
+  }, [reminders, timetable, settings.alertSound, settings.vibration]);
 
   const triggerAlert = useCallback(
     (title: string, subtitle: string, source: 'timer' | 'daily' | 'timetable') => {
       studyAudio.playChime(source === 'timer' ? 'timer' : 'reminder');
-      showBrowserNotification(title, subtitle);
+      void showBrowserNotification(title, subtitle, settings.vibration);
       setActiveAlert({
         id: `${Date.now()}`,
         title,
@@ -142,7 +175,7 @@ export function App() {
         timestamp: Date.now(),
       });
     },
-    []
+    [settings.vibration]
   );
 
   // Live clock tick + in-app reminder scheduler (Daily + Timetable-synced!)
@@ -207,7 +240,7 @@ export function App() {
 
     const isBreak = timerMode === 'short' || timerMode === 'long';
     timerEndAtRef.current = Date.now() + timerRemainingSec * 1000;
-    void scheduleTimerNotification(timerRemainingSec, isBreak);
+    void scheduleTimerNotification(timerRemainingSec, isBreak, settings);
 
     const id = window.setInterval(() => {
       const endAt = timerEndAtRef.current;
@@ -273,7 +306,14 @@ export function App() {
   const handleSelectTimerMode = (mode: FocusMode, customMinutes?: number) => {
     setTimerRunning(false);
     setTimerMode(mode);
-    const secs = mode === 'custom' ? Math.max(1, customMinutes || 25) * 60 : MODE_SECONDS[mode];
+    const secs =
+      mode === 'custom'
+        ? Math.max(1, customMinutes || settings.defaultFocusMin) * 60
+        : mode === 'pomodoro'
+        ? settings.defaultFocusMin * 60
+        : mode === 'short'
+        ? settings.defaultBreakMin * 60
+        : MODE_SECONDS.long;
     setTimerTotalSec(secs);
     setTimerRemainingSec(secs);
   };
@@ -339,7 +379,7 @@ export function App() {
     setNotifEnabled(granted);
     if (granted) {
       await requestExactAlarmPermissionIfNeeded();
-      await syncNativeNotifications(reminders, timetable);
+      await syncNativeNotifications(reminders, timetable, settings);
       triggerAlert('🔔 Alerts enabled!', 'Reminders & timer alarms will now fire even when closed.', 'daily');
     } else if (typeof Notification !== 'undefined' && Notification.permission === 'denied') {
       triggerAlert(
@@ -353,7 +393,7 @@ export function App() {
   };
 
   const handleBackgroundTest = async () => {
-    const result = await scheduleBackgroundTestNotification();
+    const result = await scheduleBackgroundTestNotification(settings);
     if (result === 'native') {
       setNotifEnabled(true);
       setActiveAlert({
@@ -387,16 +427,22 @@ export function App() {
   };
 
   return (
-    <div className="app-stage">
+    <div
+      className="app-stage"
+      data-theme={settings.theme}
+      data-bounce={String(settings.bounceMascot)}
+    >
       <div className="phone-shell">
         {/* Soft Floating Sakura Petals Background */}
-        <div className="petal-layer" aria-hidden="true">
-          <span className="petal" style={{ left: '8%', animationDuration: '14s', animationDelay: '0s' }} />
-          <span className="petal lav" style={{ left: '28%', animationDuration: '18s', animationDelay: '3s' }} />
-          <span className="petal" style={{ left: '54%', animationDuration: '16s', animationDelay: '6s' }} />
-          <span className="petal lav" style={{ left: '76%', animationDuration: '20s', animationDelay: '2s' }} />
-          <span className="petal" style={{ left: '91%', animationDuration: '15s', animationDelay: '8s' }} />
-        </div>
+        {settings.showPetals && (
+          <div className="petal-layer" aria-hidden="true">
+            <span className="petal" style={{ left: '8%', animationDuration: '14s', animationDelay: '0s' }} />
+            <span className="petal lav" style={{ left: '28%', animationDuration: '18s', animationDelay: '3s' }} />
+            <span className="petal" style={{ left: '54%', animationDuration: '16s', animationDelay: '6s' }} />
+            <span className="petal lav" style={{ left: '76%', animationDuration: '20s', animationDelay: '2s' }} />
+            <span className="petal" style={{ left: '91%', animationDuration: '15s', animationDelay: '8s' }} />
+          </div>
+        )}
 
         {/* Floating Cute Alert Banner */}
         {activeAlert && (
@@ -472,6 +518,7 @@ export function App() {
         <main className="app-content" ref={contentRef}>
           {activeTab === 'home' && (
             <HomeDashboard
+              nickname={settings.nickname}
               nowTick={nowTick}
               todos={todos}
               timetable={timetable}
@@ -496,6 +543,8 @@ export function App() {
               timerRunning={timerRunning}
               timerSessionsToday={sessionsToday}
               autoSwitch={autoSwitch}
+              defaultFocusMin={settings.defaultFocusMin}
+              defaultBreakMin={settings.defaultBreakMin}
               onSelectTimerMode={handleSelectTimerMode}
               onToggleTimer={() => setTimerRunning((v) => !v)}
               onResetTimer={() => handleSelectTimerMode(timerMode, Math.round(timerTotalSec / 60))}
@@ -579,6 +628,7 @@ export function App() {
             <TimetableView
               blocks={timetable}
               nowTick={nowTick}
+              defaultLeadMinutes={settings.defaultLeadMinutes}
               onAddBlock={(b) => {
                 setTimetable((prev) => [...prev, { ...b, id: `tt-${Date.now()}` }]);
                 studyAudio.playChime('check');
@@ -598,6 +648,30 @@ export function App() {
               onBackgroundTest={handleBackgroundTest}
             />
           )}
+
+          {activeTab === 'settings' && (
+            <SettingsView
+              settings={settings}
+              notifEnabled={notifEnabled}
+              onUpdateSettings={updateSettings}
+              onEnableNotifications={handleEnableNotifications}
+              onBackgroundTest={handleBackgroundTest}
+              onClearCompletedTodos={() => {
+                setTodos((prev) => prev.filter((t) => !t.completed));
+                triggerAlert('✨ All tidy!', 'Completed tasks have been cleared.', 'daily');
+              }}
+              onResetAllData={() => {
+                setTodos(INITIAL_TODOS);
+                setReminders(INITIAL_REMINDERS);
+                setTimetable(INITIAL_TIMETABLE);
+                setEvents(INITIAL_EVENTS);
+                setGoals(INITIAL_GOALS);
+                setSessionsToday(0);
+                setSettings(DEFAULT_SETTINGS);
+                triggerAlert('🐼 App reset!', 'Fresh sample data and Sakura defaults restored.', 'daily');
+              }}
+            />
+          )}
         </main>
 
         {/* Bottom Android-style Navigation Bar */}
@@ -607,36 +681,43 @@ export function App() {
               className={`nav-item ${activeTab === 'home' ? 'active' : ''}`}
               onClick={() => setActiveTab('home')}
             >
-              <Home size={20} strokeWidth={activeTab === 'home' ? 2.5 : 2} />
+              <Home size={19} strokeWidth={activeTab === 'home' ? 2.5 : 2} />
               <span>Home</span>
             </button>
             <button
               className={`nav-item ${activeTab === 'focus' ? 'active' : ''}`}
               onClick={() => setActiveTab('focus')}
             >
-              <Timer size={20} strokeWidth={activeTab === 'focus' ? 2.5 : 2} />
+              <Timer size={19} strokeWidth={activeTab === 'focus' ? 2.5 : 2} />
               <span>Focus</span>
             </button>
             <button
               className={`nav-item ${activeTab === 'tasks' ? 'active' : ''}`}
               onClick={() => setActiveTab('tasks')}
             >
-              <CheckSquare size={20} strokeWidth={activeTab === 'tasks' ? 2.5 : 2} />
+              <CheckSquare size={19} strokeWidth={activeTab === 'tasks' ? 2.5 : 2} />
               <span>Tasks</span>
             </button>
             <button
               className={`nav-item ${activeTab === 'plan' ? 'active' : ''}`}
               onClick={() => setActiveTab('plan')}
             >
-              <CalendarHeart size={20} strokeWidth={activeTab === 'plan' ? 2.5 : 2} />
-              <span>Planner</span>
+              <CalendarHeart size={19} strokeWidth={activeTab === 'plan' ? 2.5 : 2} />
+              <span>Plan</span>
             </button>
             <button
               className={`nav-item ${activeTab === 'timetable' ? 'active' : ''}`}
               onClick={() => setActiveTab('timetable')}
             >
-              <CalendarDays size={20} strokeWidth={activeTab === 'timetable' ? 2.5 : 2} />
-              <span>Timetable</span>
+              <CalendarDays size={19} strokeWidth={activeTab === 'timetable' ? 2.5 : 2} />
+              <span>Time</span>
+            </button>
+            <button
+              className={`nav-item ${activeTab === 'settings' ? 'active' : ''}`}
+              onClick={() => setActiveTab('settings')}
+            >
+              <Settings size={19} strokeWidth={activeTab === 'settings' ? 2.5 : 2} />
+              <span>Settings</span>
             </button>
           </nav>
         </div>

@@ -1,6 +1,16 @@
 import { Capacitor } from '@capacitor/core';
 import { LocalNotifications } from '@capacitor/local-notifications';
-import { DailyReminder, TimetableBlock } from '../types';
+import {
+  ALERT_SOUNDS,
+  AlertSoundId,
+  AppSettings,
+  DEFAULT_SETTINGS,
+  DailyReminder,
+  TimetableBlock,
+} from '../types';
+
+const TIMER_NOTIF_ID = 999001;
+const TEST_NOTIF_ID = 999002;
 
 function hashToId(input: string): number {
   let hash = 0;
@@ -9,10 +19,6 @@ function hashToId(input: string): number {
   }
   return Math.abs(hash % 900000) + 1000;
 }
-
-const TIMER_NOTIF_ID = 999001;
-const TEST_NOTIF_ID = 999002;
-const SAKURA_CHANNEL_ID = 'sakura-reminders';
 
 export async function checkNotificationPermission(): Promise<boolean> {
   try {
@@ -34,7 +40,7 @@ export async function requestNotificationPermission(): Promise<boolean> {
     if (Capacitor.isNativePlatform()) {
       const res = await LocalNotifications.requestPermissions();
       if (res.display === 'granted') {
-        await ensureSakuraChannel();
+        await ensureAlertChannels(DEFAULT_SETTINGS.vibration);
         return true;
       }
       return false;
@@ -63,33 +69,56 @@ export async function requestExactAlarmPermissionIfNeeded(): Promise<boolean> {
   }
 }
 
-async function ensureSakuraChannel() {
+/**
+ * Android 8+ locks each channel's sound when first created, so we register one
+ * high-importance channel per selectable sound. Switching sound in Settings
+ * immediately routes new scheduled alarms to that channel!
+ */
+export async function ensureAlertChannels(vibration = true) {
   if (!Capacitor.isNativePlatform()) return;
-  await LocalNotifications.createChannel({
-    id: SAKURA_CHANNEL_ID,
-    name: 'Sakura Study Reminders',
-    description: 'Daily, timer, and timetable-synced study alerts',
-    importance: 5,
-    visibility: 1,
-    vibration: true,
-  }).catch(() => {});
+  for (const id of Object.keys(ALERT_SOUNDS) as AlertSoundId[]) {
+    const meta = ALERT_SOUNDS[id];
+    await LocalNotifications.createChannel({
+      id: meta.channelId,
+      name: `Sakura — ${meta.label}`,
+      description: meta.desc,
+      importance: 5,
+      visibility: 1,
+      vibration,
+      ...(meta.file ? { sound: meta.file } : {}),
+    }).catch(() => {});
+  }
 }
 
-export async function scheduleTimerNotification(remainingSec: number, isBreak: boolean) {
+export function getChannelForSound(soundId: AlertSoundId): { channelId: string; sound?: string } {
+  const meta = ALERT_SOUNDS[soundId] || ALERT_SOUNDS.cozy_alarm;
+  return {
+    channelId: meta.channelId,
+    ...(meta.file ? { sound: meta.file } : {}),
+  };
+}
+
+export async function scheduleTimerNotification(
+  remainingSec: number,
+  isBreak: boolean,
+  settings: Pick<AppSettings, 'alertSound' | 'vibration'> = DEFAULT_SETTINGS
+) {
   if (!Capacitor.isNativePlatform() || remainingSec <= 0) return;
   try {
     const perm = await LocalNotifications.checkPermissions();
     if (perm.display !== 'granted') return;
-    await ensureSakuraChannel();
+    await ensureAlertChannels(settings.vibration);
     await LocalNotifications.cancel({ notifications: [{ id: TIMER_NOTIF_ID }] }).catch(() => {});
     const fireAt = new Date(Date.now() + remainingSec * 1000);
+    const ch = getChannelForSound(settings.alertSound);
     await LocalNotifications.schedule({
       notifications: [
         {
           id: TIMER_NOTIF_ID,
           title: isBreak ? '✨ Break finished!' : '🌸 Focus session complete!',
           body: isBreak ? 'Ready to blossom back into focus?' : 'Great job! Take a cozy little break.',
-          channelId: SAKURA_CHANNEL_ID,
+          channelId: ch.channelId,
+          sound: ch.sound,
           schedule: {
             at: fireAt,
             allowWhileIdle: true,
@@ -111,21 +140,25 @@ export async function cancelTimerNotification() {
   }
 }
 
-export async function scheduleBackgroundTestNotification(): Promise<'native' | 'web' | 'denied'> {
+export async function scheduleBackgroundTestNotification(
+  settings: Pick<AppSettings, 'alertSound' | 'vibration'> = DEFAULT_SETTINGS
+): Promise<'native' | 'web' | 'denied'> {
   const granted = await requestNotificationPermission();
   if (!granted) return 'denied';
 
   if (Capacitor.isNativePlatform()) {
-    await ensureSakuraChannel();
+    await ensureAlertChannels(settings.vibration);
     await requestExactAlarmPermissionIfNeeded();
     await LocalNotifications.cancel({ notifications: [{ id: TEST_NOTIF_ID }] }).catch(() => {});
+    const ch = getChannelForSound(settings.alertSound);
     await LocalNotifications.schedule({
       notifications: [
         {
           id: TEST_NOTIF_ID,
-          title: '🌸 Sakura Study Background Test',
-          body: 'Yay! Notifications work even when the app is closed!',
-          channelId: SAKURA_CHANNEL_ID,
+          title: '🐼 Sakura Study Alarm Test',
+          body: `Playing ${ALERT_SOUNDS[settings.alertSound].label}! Closed-app alerts work!`,
+          channelId: ch.channelId,
+          sound: ch.sound,
           schedule: {
             at: new Date(Date.now() + 10 * 1000),
             allowWhileIdle: true,
@@ -138,14 +171,15 @@ export async function scheduleBackgroundTestNotification(): Promise<'native' | '
 
   window.setTimeout(() => {
     void showBrowserNotification(
-      '🌸 Sakura Study Test Alert',
-      'Browser notification fired! For closed-app alarms, use the Android APK.'
+      '🐼 Sakura Study Test Alert',
+      'Browser notification fired! For closed-app loud alarms, use the Android APK.',
+      settings.vibration
     );
   }, 10 * 1000);
   return 'web';
 }
 
-export async function showBrowserNotification(title: string, body: string) {
+export async function showBrowserNotification(title: string, body: string, vibration = true) {
   if (Capacitor.isNativePlatform()) return;
   if (!('Notification' in window) || Notification.permission !== 'granted') return;
 
@@ -157,14 +191,13 @@ export async function showBrowserNotification(title: string, body: string) {
     requireInteraction: false,
   };
 
-  // Android Chrome & installed PWAs require ServiceWorkerRegistration.showNotification()
   try {
     if ('serviceWorker' in navigator) {
       const reg = await navigator.serviceWorker.ready;
       if (reg && typeof reg.showNotification === 'function') {
         await reg.showNotification(title, {
           ...options,
-          vibrate: [180, 90, 180],
+          ...(vibration ? { vibrate: [220, 100, 220] } : {}),
         } as NotificationOptions & { vibrate?: number[] });
         return;
       }
@@ -173,30 +206,28 @@ export async function showBrowserNotification(title: string, body: string) {
     // fallback below
   }
 
-  // Fallback for desktop browsers without an active service worker
   try {
     new Notification(title, options);
   } catch {
-    // ignore on platforms that forbid the Notification constructor
+    // ignore
   }
 }
 
 /**
  * Syncs Daily Reminders & Timetable-based Reminders into native Android Local Notifications
- * when running inside Capacitor Android. Gracefully no-ops in regular browsers (where our
- * live in-app scheduler handles alerts + chimes + web Notification API).
+ * using the user's selected loud notification sound channel.
  */
 export async function syncNativeNotifications(
   dailyReminders: DailyReminder[],
-  timetable: TimetableBlock[]
+  timetable: TimetableBlock[],
+  settings: Pick<AppSettings, 'alertSound' | 'vibration'> = DEFAULT_SETTINGS
 ) {
   if (!Capacitor.isNativePlatform()) return;
   try {
     const perm = await LocalNotifications.checkPermissions();
     if (perm.display !== 'granted') return;
 
-    // Ensure a high-importance channel exists so Android 8+ shows heads-up banners with sound
-    await ensureSakuraChannel();
+    await ensureAlertChannels(settings.vibration);
 
     const pending = await LocalNotifications.getPending();
     const toCancel = pending.notifications.filter(
@@ -206,9 +237,9 @@ export async function syncNativeNotifications(
       await LocalNotifications.cancel({ notifications: toCancel });
     }
 
+    const ch = getChannelForSound(settings.alertSound);
     const notifications: Parameters<typeof LocalNotifications.schedule>[0]['notifications'] = [];
 
-    // Daily recurring reminders (Capacitor weekday: 1=Sun .. 7=Sat)
     for (const rem of dailyReminders) {
       if (!rem.enabled) continue;
       const [hour, minute] = rem.time.split(':').map(Number);
@@ -217,7 +248,8 @@ export async function syncNativeNotifications(
           id: hashToId(`daily-${rem.id}-${day}`),
           title: `${rem.emoji} ${rem.title}`,
           body: rem.note || 'Daily Sakura Study reminder',
-          channelId: 'sakura-reminders',
+          channelId: ch.channelId,
+          sound: ch.sound,
           schedule: {
             on: { weekday: day + 1, hour, minute },
             repeats: true,
@@ -227,7 +259,6 @@ export async function syncNativeNotifications(
       }
     }
 
-    // Timetable-synced reminders
     for (const block of timetable) {
       if (!block.reminderEnabled) continue;
       const [h, m] = block.startTime.split(':').map(Number);
@@ -247,7 +278,8 @@ export async function syncNativeNotifications(
         id: hashToId(`tt-${block.id}`),
         title: `${block.emoji} ${block.subject} ${lead}`,
         body: block.room ? `${block.startTime}–${block.endTime} · ${block.room}` : `${block.startTime}–${block.endTime}`,
-        channelId: 'sakura-reminders',
+        channelId: ch.channelId,
+        sound: ch.sound,
         schedule: {
           on: { weekday: weekday + 1, hour, minute },
           repeats: true,
@@ -260,7 +292,7 @@ export async function syncNativeNotifications(
       await LocalNotifications.schedule({ notifications });
     }
   } catch {
-    // Gracefully fail if notifications unavailable
+    // ignore
   }
 }
 

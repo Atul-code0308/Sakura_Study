@@ -1,4 +1,77 @@
-export type TabId = 'home' | 'focus' | 'tasks' | 'plan' | 'timetable';
+export type TabId = 'home' | 'focus' | 'tasks' | 'plan' | 'timetable' | 'settings';
+
+export type ThemeId = 'sakura' | 'matcha' | 'lavender' | 'peach';
+
+export type AlertSoundId = 'sakura_chime' | 'cozy_alarm' | 'panda_bell' | 'system';
+
+export interface AppSettings {
+  nickname: string;
+  theme: ThemeId;
+  alertSound: AlertSoundId;
+  chimeVolume: number; // 0.1 to 1.0 (default 0.85 - boosted!)
+  vibration: boolean;
+  showPetals: boolean;
+  bounceMascot: boolean;
+  defaultFocusMin: number;
+  defaultBreakMin: number;
+  defaultLeadMinutes: number;
+}
+
+export const DEFAULT_SETTINGS: AppSettings = {
+  nickname: 'sweetie',
+  theme: 'sakura',
+  alertSound: 'cozy_alarm',
+  chimeVolume: 0.85,
+  vibration: true,
+  showPetals: true,
+  bounceMascot: true,
+  defaultFocusMin: 25,
+  defaultBreakMin: 5,
+  defaultLeadMinutes: 10,
+};
+
+export const THEME_META: Record<
+  ThemeId,
+  { label: string; emoji: string; preview: string; desc: string }
+> = {
+  sakura: { label: 'Pastel Sakura', emoji: '🌸', preview: 'linear-gradient(135deg, #FFB3C6, #EDE4FF)', desc: 'Blush pink & lavender' },
+  matcha: { label: 'Matcha Cafe', emoji: '🍵', preview: 'linear-gradient(135deg, #A8DEC9, #FFF3DC)', desc: 'Sage green & oat latte' },
+  lavender: { label: 'Starry Lavender', emoji: '🌙', preview: 'linear-gradient(135deg, #C8B6FF, #FFF5CC)', desc: 'Soft lilac & buttercream' },
+  peach: { label: 'Peach Milk', emoji: '🍑', preview: 'linear-gradient(135deg, #FFC4A3, #FFF4E6)', desc: 'Warm peach & vanilla' },
+};
+
+export const ALERT_SOUNDS: Record<
+  AlertSoundId,
+  { label: string; emoji: string; desc: string; file?: string; channelId: string }
+> = {
+  cozy_alarm: {
+    label: 'Cozy Alarm (Loud)',
+    emoji: '⏰',
+    desc: '4.6s unmistakable melody',
+    file: 'cozy_alarm.wav',
+    channelId: 'sakura-reminders-alarm',
+  },
+  sakura_chime: {
+    label: 'Sakura Chime',
+    emoji: '🎵',
+    desc: '3.4s bright music box',
+    file: 'sakura_chime.wav',
+    channelId: 'sakura-reminders-chime',
+  },
+  panda_bell: {
+    label: 'Panda Bell',
+    emoji: '🔔',
+    desc: '2.8s crisp double bell',
+    file: 'panda_bell.wav',
+    channelId: 'sakura-reminders-bell',
+  },
+  system: {
+    label: 'System Default',
+    emoji: '📱',
+    desc: 'Your phone’s default tone',
+    channelId: 'sakura-reminders-system',
+  },
+};
 
 export type Priority = 'low' | 'medium' | 'high';
 export type TodoCategory = 'Study' | 'Homework' | 'Self-care' | 'Personal';
