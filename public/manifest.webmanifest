@@ -1,0 +1,18 @@
+{
+  "name": "Sakura Study — Cute Study Companion",
+  "short_name": "Sakura Study",
+  "description": "A cozy pastel study companion with Timer, Stopwatch, Study Music, To-do list, Daily reminders, Monthly planner, Timetable, and Timetable-synced alerts.",
+  "start_url": "/",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#FFF5F8",
+  "theme_color": "#FFB3C6",
+  "icons": [
+    {
+      "src": "/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}

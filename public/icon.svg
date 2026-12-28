@@ -1,0 +1,47 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 192 192">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#FFE5EC"/>
+      <stop offset="55%" stop-color="#FFF0F5"/>
+      <stop offset="100%" stop-color="#EDE4FF"/>
+    </linearGradient>
+    <linearGradient id="blush" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0%" stop-color="#FF9EB5"/>
+      <stop offset="100%" stop-color="#FFB7C5"/>
+    </linearGradient>
+  </defs>
+  <rect width="192" height="192" rx="46" fill="url(#bg)"/>
+  <!-- Little floating petals -->
+  <ellipse cx="38" cy="48" rx="9" ry="5" transform="rotate(-30 38 48)" fill="#FFB3C6" opacity="0.8"/>
+  <ellipse cx="154" cy="42" rx="8" ry="4.5" transform="rotate(28 154 42)" fill="#C8B6FF" opacity="0.75"/>
+  <circle cx="158" cy="148" r="5" fill="#FFD6A5" opacity="0.9"/>
+  <!-- Cute bunny ears -->
+  <ellipse cx="69" cy="59" rx="16" ry="30" transform="rotate(-10 69 59)" fill="#FFFFFF" stroke="#E5B8C5" stroke-width="4"/>
+  <ellipse cx="69" cy="60" rx="8" ry="18" transform="rotate(-10 69 60)" fill="#FFC8D6"/>
+  <ellipse cx="123" cy="59" rx="16" ry="30" transform="rotate(10 123 59)" fill="#FFFFFF" stroke="#E5B8C5" stroke-width="4"/>
+  <ellipse cx="123" cy="60" rx="8" ry="18" transform="rotate(10 123 60)" fill="#FFC8D6"/>
+  <!-- Mochi bunny face -->
+  <ellipse cx="96" cy="112" rx="54" ry="45" fill="#FFFFFF" stroke="#E5B8C5" stroke-width="4"/>
+  <!-- Sakura flower on ear -->
+  <g transform="translate(128, 76) rotate(12)">
+    <circle cx="0" cy="-8" r="6.5" fill="#FF9EB5"/>
+    <circle cx="7.6" cy="-2.5" r="6.5" fill="#FFB3C6"/>
+    <circle cx="4.7" cy="6.5" r="6.5" fill="#FF9EB5"/>
+    <circle cx="-4.7" cy="6.5" r="6.5" fill="#FFB3C6"/>
+    <circle cx="-7.6" cy="-2.5" r="6.5" fill="#FF9EB5"/>
+    <circle cx="0" cy="0" r="4.5" fill="#FFE599"/>
+  </g>
+  <!-- Eyes -->
+  <circle cx="76" cy="110" r="6.5" fill="#4A3540"/>
+  <circle cx="78.2" cy="107.6" r="2.3" fill="#FFFFFF"/>
+  <circle cx="116" cy="110" r="6.5" fill="#4A3540"/>
+  <circle cx="118.2" cy="107.6" r="2.3" fill="#FFFFFF"/>
+  <!-- Cheeks -->
+  <ellipse cx="62" cy="121" rx="9" ry="5.5" fill="url(#blush)" opacity="0.65"/>
+  <ellipse cx="130" cy="121" rx="9" ry="5.5" fill="url(#blush)" opacity="0.65"/>
+  <!-- Cute mouth -->
+  <path d="M88 121 Q92 126 96 121 Q100 126 104 121" fill="none" stroke="#4A3540" stroke-width="3.2" stroke-linecap="round"/>
+  <!-- Study book hint -->
+  <rect x="70" y="142" width="52" height="18" rx="8" fill="#C8B6FF" stroke="#A690EE" stroke-width="2.5"/>
+  <line x1="96" y1="143" x2="96" y2="159" stroke="#FFFFFF" stroke-width="2.5"/>
+</svg>

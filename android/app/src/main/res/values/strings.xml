@@ -1,0 +1,7 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="app_name">Sakura Study</string>
+    <string name="title_activity_main">Sakura Study</string>
+    <string name="package_name">com.sakurastudy.app</string>
+    <string name="custom_url_scheme">com.sakurastudy.app</string>
+</resources>
