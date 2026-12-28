@@ -433,7 +433,13 @@ export function App() {
         {/* Header */}
         <header className="app-header">
           <div className="brand-row">
-            <div className="brand-badge">🌸</div>
+            <div className="brand-badge" style={{ overflow: 'hidden', padding: 0 }}>
+              <img
+                src="/icon-192.png"
+                alt="Sakura Study panda icon"
+                style={{ width: '100%', height: '100%', objectFit: 'cover', display: 'block' }}
+              />
+            </div>
             <div>
               <h1 className="brand-title">Sakura Study</h1>
               <div className="brand-sub">Cozy Android Study Buddy</div>

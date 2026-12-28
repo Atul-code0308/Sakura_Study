@@ -151,8 +151,8 @@ export async function showBrowserNotification(title: string, body: string) {
 
   const options: NotificationOptions = {
     body,
-    icon: '/icon.svg',
-    badge: '/icon.svg',
+    icon: '/icon-192.png',
+    badge: '/icon-192.png',
     tag: `sakura-${Date.now()}`,
     requireInteraction: false,
   };

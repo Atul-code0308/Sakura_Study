@@ -1,11 +1,15 @@
-const CACHE_NAME = 'sakura-study-v2';
+const CACHE_NAME = 'sakura-study-v3';
 
 self.addEventListener('install', (event) => {
   self.skipWaiting();
   event.waitUntil(
     caches
       .open(CACHE_NAME)
-      .then((cache) => cache.addAll(['/', '/index.html', '/icon.svg', '/manifest.webmanifest']).catch(() => {}))
+      .then((cache) =>
+        cache
+          .addAll(['/', '/index.html', '/icon-192.png', '/icon-512.png', '/manifest.webmanifest'])
+          .catch(() => {})
+      )
   );
 });
 
