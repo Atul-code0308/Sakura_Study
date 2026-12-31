@@ -18,7 +18,7 @@ export interface AppSettings {
 }
 
 export const DEFAULT_SETTINGS: AppSettings = {
-  nickname: 'sweetie',
+  nickname: '',
   theme: 'sakura',
   alertSound: 'cozy_alarm',
   chimeVolume: 0.85,
@@ -148,6 +148,7 @@ export interface SoundLayers {
   rain: number;
   fireplace: number;
   brownNoise: number;
+  whiteNoise: number;
   wind: number;
   cafe: number;
 }

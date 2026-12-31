@@ -68,9 +68,9 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
   const activeDailyCount = reminders.filter((r) => r.enabled).length;
 
   return (
-    <div className="fade-in">
+    <div className="fade-in tablet-grid-2">
       {/* Hero Mascot Greeting */}
-      <div className="card hero" style={{ display: 'flex', alignItems: 'center', gap: 14 }}>
+      <div className="card hero tablet-span-full" style={{ display: 'flex', alignItems: 'center', gap: 14 }}>
         <MochiMascot
           mood={timerRunning ? 'studying' : musicPlaying ? 'sleepy' : 'happy'}
           size={76}
@@ -91,7 +91,7 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
       </div>
 
       {/* Quick Focus Timer & Study Music Duo */}
-      <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 11, marginBottom: 14 }}>
+      <div className="tablet-span-full" style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 11, marginBottom: 14 }}>
         <div
           className="card"
           style={{
@@ -278,7 +278,7 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
       </div>
 
       {/* Cute Feature Shortcuts */}
-      <div className="card" style={{ padding: 12 }}>
+      <div className="card tablet-span-full" style={{ padding: 12 }}>
         <div style={{ fontSize: '0.74rem', fontWeight: 700, color: '#7F6372', marginBottom: 8, display: 'flex', alignItems: 'center', gap: 5 }}>
           <Sparkles size={13} color="#E06184" /> Quick Shortcuts
         </div>

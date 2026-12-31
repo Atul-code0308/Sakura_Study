@@ -126,7 +126,8 @@ export const TasksView: React.FC<TasksViewProps> = ({
 
       {/* === TO-DO LIST === */}
       {subTab === 'todo' && (
-        <>
+        <div className="tablet-grid-2">
+          <div className="tablet-col">
           <div className="card hero">
             <div className="card-title-row" style={{ marginBottom: 6 }}>
               <h2 className="card-title">
@@ -184,6 +185,7 @@ export const TasksView: React.FC<TasksViewProps> = ({
               </button>
             </div>
           </form>
+          </div>
 
           <div className="card">
             <div style={{ display: 'flex', gap: 6, marginBottom: 12 }}>
@@ -286,7 +288,7 @@ export const TasksView: React.FC<TasksViewProps> = ({
               </div>
             )}
           </div>
-        </>
+        </div>
       )}
 
       {/* === DAILY REMINDERS === */}
@@ -405,7 +407,7 @@ export const TasksView: React.FC<TasksViewProps> = ({
             </form>
           )}
 
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 11 }}>
+          <div className="tablet-list-grid">
             {reminders.length === 0 ? (
               <div className="card empty-state">No daily reminders yet. Tap <strong>New</strong> to add one!</div>
             ) : (

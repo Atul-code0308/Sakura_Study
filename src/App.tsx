@@ -32,6 +32,7 @@ import {
   INITIAL_TIMETABLE,
   INITIAL_TODOS,
   loadStorage,
+  purgeLegacyDemoDataOnce,
   saveStorage,
 } from './utils/storage';
 import { studyAudio } from './utils/audioEngine';
@@ -76,15 +77,26 @@ export function App() {
   }, [activeTab, focusSubTab]);
 
   // Persisted app data
-  const [todos, setTodos] = useState<TodoItem[]>(() => loadStorage('sakura_todos', INITIAL_TODOS));
-  const [reminders, setReminders] = useState<DailyReminder[]>(() =>
-    loadStorage('sakura_reminders', INITIAL_REMINDERS)
-  );
-  const [timetable, setTimetable] = useState<TimetableBlock[]>(() =>
-    loadStorage('sakura_timetable', INITIAL_TIMETABLE)
-  );
-  const [events, setEvents] = useState<PlannerEvent[]>(() => loadStorage('sakura_events', INITIAL_EVENTS));
-  const [goals, setGoals] = useState<MonthlyGoal[]>(() => loadStorage('sakura_goals', INITIAL_GOALS));
+  const [todos, setTodos] = useState<TodoItem[]>(() => {
+    purgeLegacyDemoDataOnce();
+    return loadStorage('sakura_todos', INITIAL_TODOS);
+  });
+  const [reminders, setReminders] = useState<DailyReminder[]>(() => {
+    purgeLegacyDemoDataOnce();
+    return loadStorage('sakura_reminders', INITIAL_REMINDERS);
+  });
+  const [timetable, setTimetable] = useState<TimetableBlock[]>(() => {
+    purgeLegacyDemoDataOnce();
+    return loadStorage('sakura_timetable', INITIAL_TIMETABLE);
+  });
+  const [events, setEvents] = useState<PlannerEvent[]>(() => {
+    purgeLegacyDemoDataOnce();
+    return loadStorage('sakura_events', INITIAL_EVENTS);
+  });
+  const [goals, setGoals] = useState<MonthlyGoal[]>(() => {
+    purgeLegacyDemoDataOnce();
+    return loadStorage('sakura_goals', INITIAL_GOALS);
+  });
   const [sessionsToday, setSessionsToday] = useState<number>(() =>
     loadStorage('sakura_sessions_today', 0)
   );
@@ -137,6 +149,7 @@ export function App() {
     rain: 0.3,
     fireplace: 0,
     brownNoise: 0,
+    whiteNoise: 0,
     wind: 0.2,
     cafe: 0,
   });
@@ -668,7 +681,7 @@ export function App() {
                 setGoals(INITIAL_GOALS);
                 setSessionsToday(0);
                 setSettings(DEFAULT_SETTINGS);
-                triggerAlert('🐼 App reset!', 'Fresh sample data and Sakura defaults restored.', 'daily');
+                triggerAlert('🐼 App reset!', 'All data cleared and default settings restored.', 'daily');
               }}
             />
           )}

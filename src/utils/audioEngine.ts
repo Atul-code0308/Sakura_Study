@@ -20,6 +20,7 @@ class StudyAudioEngine {
     rain: 0.35,
     fireplace: 0,
     brownNoise: 0,
+    whiteNoise: 0,
     wind: 0,
     cafe: 0,
   };
@@ -126,6 +127,10 @@ class StudyAudioEngine {
     // Brown noise: deep cozy focus rumble
     const brown = this.buildLoopLayer('brownNoise', 'brown', 'lowpass', 320, 0.7, 0.42);
     this.activeSources.push(brown.source);
+
+    // White noise: soft low-pass filtered crisp masking noise (gentle on ears)
+    const white = this.buildLoopLayer('whiteNoise', 'white', 'lowpass', 3600, 0.5, 0.16);
+    this.activeSources.push(white.source);
 
     // Fireplace: warm low crackle + rumble
     const fire = this.buildLoopLayer('fireplace', 'brown', 'bandpass', 240, 0.8, 0.55);

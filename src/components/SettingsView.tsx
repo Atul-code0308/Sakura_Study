@@ -52,7 +52,8 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   };
 
   return (
-    <div className="fade-in">
+    <div className="fade-in tablet-grid-2">
+      <div className="tablet-col">
       {/* Cute Personalization Hero */}
       <div className="card hero">
         <div className="card-title-row" style={{ marginBottom: 8 }}>
@@ -151,7 +152,9 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           </div>
         </div>
       </div>
+      </div>
 
+      <div className="tablet-col">
       {/* Loud Notification Sound & Volume */}
       <div className="card">
         <div className="card-title-row">
@@ -367,7 +370,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               style={{ width: '100%', justifyContent: 'center', color: '#B03558' }}
               onClick={() => setConfirmReset(true)}
             >
-              <RotateCcw size={14} /> Reset App to Sample Data
+              <RotateCcw size={14} /> Reset All App Data
             </button>
           ) : (
             <div style={{ display: 'flex', gap: 8 }}>
@@ -393,6 +396,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             </div>
           )}
         </div>
+      </div>
       </div>
     </div>
   );

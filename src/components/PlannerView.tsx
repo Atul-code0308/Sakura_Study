@@ -109,7 +109,7 @@ export const PlannerView: React.FC<PlannerViewProps> = ({
   });
 
   return (
-    <div className="fade-in">
+    <div className="fade-in tablet-grid-2">
       {/* Monthly Calendar Card */}
       <div className="card hero">
         <div className="card-title-row">
@@ -174,6 +174,7 @@ export const PlannerView: React.FC<PlannerViewProps> = ({
         </div>
       </div>
 
+      <div className="tablet-col">
       {/* Selected Day Agenda */}
       <div className="card">
         <div className="card-title-row">
@@ -205,20 +206,20 @@ export const PlannerView: React.FC<PlannerViewProps> = ({
               onChange={(e) => setEvNotes(e.target.value)}
             />
           </div>
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
-            <div className="color-picker-row">
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+            <div className="color-picker-row" style={{ gap: 6 }}>
               {(Object.keys(PASTEL_PALETTE) as PastelColor[]).map((c) => (
                 <button
                   key={c}
                   type="button"
                   className={`color-swatch ${evColor === c ? 'selected' : ''}`}
-                  style={{ background: PASTEL_PALETTE[c].dot, width: 22, height: 22 }}
+                  style={{ background: PASTEL_PALETTE[c].dot, width: 20, height: 20 }}
                   onClick={() => setEvColor(c)}
                   aria-label={PASTEL_PALETTE[c].label}
                 />
               ))}
             </div>
-            <button type="submit" className="btn-primary" style={{ padding: '8px 15px', fontSize: '0.8rem' }}>
+            <button type="submit" className="btn-primary" style={{ padding: '8px 14px', fontSize: '0.8rem', whiteSpace: 'nowrap' }}>
               <Plus size={15} /> Save
             </button>
           </div>
@@ -374,6 +375,7 @@ export const PlannerView: React.FC<PlannerViewProps> = ({
             ))}
           </div>
         )}
+      </div>
       </div>
     </div>
   );

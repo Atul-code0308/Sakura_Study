@@ -313,7 +313,7 @@ export const TimetableView: React.FC<TimetableViewProps> = ({
               No classes or study blocks on {DAY_NAMES_FULL[selectedDay]}. Enjoy your cozy free day! 🌸
             </div>
           ) : (
-            <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+            <div className="tablet-list-grid">
               {dayBlocks.map((block) => {
                 const pal = PASTEL_PALETTE[block.color];
                 const isLive =
@@ -439,7 +439,7 @@ export const TimetableView: React.FC<TimetableViewProps> = ({
 
       {/* === WEEK OVERVIEW === */}
       {viewMode === 'week' && (
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+        <div className="tablet-list-grid">
           {DAY_NAMES_FULL.map((dayName, idx) => {
             const list = blocks
               .filter((b) => b.day === idx)
@@ -517,7 +517,7 @@ export const TimetableView: React.FC<TimetableViewProps> = ({
             )}
           </div>
 
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+          <div className="tablet-list-grid">
             {syncedAlerts.length === 0 ? (
               <div className="card empty-state">Add timetable blocks to generate automatic reminders!</div>
             ) : (

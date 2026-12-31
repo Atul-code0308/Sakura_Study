@@ -57,6 +57,7 @@ interface FocusHubProps {
 const SOUND_META: { key: keyof SoundLayers; label: string; emoji: string; desc: string }[] = [
   { key: 'lofi', label: 'Lo-fi Chords', emoji: '🎹', desc: 'Soft dreamy electric piano' },
   { key: 'rain', label: 'Soft Rain', emoji: '🌧️', desc: 'Gentle window raindrops' },
+  { key: 'whiteNoise', label: 'White Noise', emoji: '🤍', desc: 'Smooth soft static for focus' },
   { key: 'brownNoise', label: 'Brown Noise', emoji: '🧸', desc: 'Deep cozy focus blanket' },
   { key: 'fireplace', label: 'Fireplace', emoji: '🔥', desc: 'Warm evening rumble' },
   { key: 'wind', label: 'Sakura Breeze', emoji: '🍃', desc: 'Light wind & rare chimes' },
@@ -67,22 +68,27 @@ const MUSIC_PRESETS: { name: string; emoji: string; layers: SoundLayers }[] = [
   {
     name: 'Sakura Afternoon',
     emoji: '🌸',
-    layers: { lofi: 0.65, rain: 0.25, fireplace: 0, brownNoise: 0, wind: 0.35, cafe: 0 },
+    layers: { lofi: 0.65, rain: 0.25, fireplace: 0, brownNoise: 0, whiteNoise: 0, wind: 0.35, cafe: 0 },
   },
   {
     name: 'Rainy Library',
     emoji: '🌧️',
-    layers: { lofi: 0.3, rain: 0.72, fireplace: 0, brownNoise: 0.2, wind: 0, cafe: 0.18 },
+    layers: { lofi: 0.3, rain: 0.72, fireplace: 0, brownNoise: 0.2, whiteNoise: 0, wind: 0, cafe: 0.18 },
   },
   {
     name: 'Late Night Lo-fi',
     emoji: '🌙',
-    layers: { lofi: 0.75, rain: 0.15, fireplace: 0.45, brownNoise: 0, wind: 0, cafe: 0 },
+    layers: { lofi: 0.75, rain: 0.15, fireplace: 0.45, brownNoise: 0, whiteNoise: 0, wind: 0, cafe: 0 },
   },
   {
     name: 'Deep Focus',
     emoji: '✨',
-    layers: { lofi: 0, rain: 0.3, fireplace: 0, brownNoise: 0.7, wind: 0.15, cafe: 0 },
+    layers: { lofi: 0, rain: 0.3, fireplace: 0, brownNoise: 0.7, whiteNoise: 0, wind: 0.15, cafe: 0 },
+  },
+  {
+    name: 'White Noise',
+    emoji: '🤍',
+    layers: { lofi: 0, rain: 0, fireplace: 0, brownNoise: 0, whiteNoise: 0.72, wind: 0, cafe: 0 },
   },
 ];
 
@@ -146,7 +152,7 @@ export const FocusHub: React.FC<FocusHubProps> = (props) => {
 
       {/* === TIMER === */}
       {props.subTab === 'timer' && (
-        <div className="card hero">
+        <div className="card hero" style={{ maxWidth: 520, marginLeft: 'auto', marginRight: 'auto' }}>
           <div className="card-title-row" style={{ marginBottom: 8 }}>
             <h2 className="card-title">
               {props.timerMode === 'pomodoro' && <Brain size={17} color="#E06184" />}
@@ -284,7 +290,7 @@ export const FocusHub: React.FC<FocusHubProps> = (props) => {
 
       {/* === STOPWATCH === */}
       {props.subTab === 'stopwatch' && (
-        <>
+        <div className="tablet-grid-2">
           <div className="card hero" style={{ textAlign: 'center' }}>
             <div className="card-title-row" style={{ marginBottom: 4 }}>
               <h2 className="card-title">
@@ -364,12 +370,13 @@ export const FocusHub: React.FC<FocusHubProps> = (props) => {
               </div>
             )}
           </div>
-        </>
+        </div>
       )}
 
       {/* === STUDY MUSIC === */}
       {props.subTab === 'music' && (
-        <>
+        <div className="tablet-grid-2">
+          <div className="tablet-col">
           <div className="card hero">
             <div style={{ display: 'flex', alignItems: 'center', gap: 14 }}>
               <div className={`vinyl-disc ${props.musicPlaying ? 'spinning' : ''}`}>
@@ -431,7 +438,7 @@ export const FocusHub: React.FC<FocusHubProps> = (props) => {
                 <Sparkles size={16} color="#7B5FC9" /> Cozy Mood Presets
               </h3>
             </div>
-            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8 }}>
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(140px, 1fr))', gap: 8 }}>
               {MUSIC_PRESETS.map((preset) => (
                 <button
                   key={preset.name}
@@ -450,6 +457,7 @@ export const FocusHub: React.FC<FocusHubProps> = (props) => {
               ))}
             </div>
           </div>
+          </div>
 
           <div className="card">
             <div className="card-title-row">
@@ -461,16 +469,16 @@ export const FocusHub: React.FC<FocusHubProps> = (props) => {
             <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
               {SOUND_META.map((sound) => (
                 <div key={sound.key}>
-                  <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: 4 }}>
-                    <div>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', gap: 8, marginBottom: 4 }}>
+                    <div style={{ minWidth: 0 }}>
                       <span style={{ fontWeight: 700, fontSize: '0.84rem' }}>
                         {sound.emoji} {sound.label}
                       </span>
-                      <span className="muted" style={{ fontSize: '0.7rem', marginLeft: 6 }}>
+                      <span className="muted" style={{ fontSize: '0.68rem', marginLeft: 6 }}>
                         {sound.desc}
                       </span>
                     </div>
-                    <span className="muted" style={{ fontSize: '0.74rem' }}>
+                    <span className="muted" style={{ fontSize: '0.74rem', flexShrink: 0 }}>
                       {Math.round(props.soundLayers[sound.key] * 100)}%
                     </span>
                   </div>
@@ -488,7 +496,7 @@ export const FocusHub: React.FC<FocusHubProps> = (props) => {
               ))}
             </div>
           </div>
-        </>
+        </div>
       )}
     </div>
   );
