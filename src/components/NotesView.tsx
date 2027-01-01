@@ -47,7 +47,7 @@ import {
   removeNote,
 } from '../utils/notesDb';
 import { exportNoteToPdf, importPdfAsNote } from '../utils/pdfTools';
-import { NoteA4Page } from './NoteA4Page';
+import { LassoTransform, NoteA4Page } from './NoteA4Page';
 
 interface NotesViewProps {
   timetable: TimetableBlock[];
@@ -96,6 +96,8 @@ export const NotesView: React.FC<NotesViewProps> = ({ timetable, onToast }) => {
   const [palmReject, setPalmReject] = useState(false);
   const [activePageId, setActivePageId] = useState<string | null>(null);
   const [undoStack, setUndoStack] = useState<UndoEntry[]>([]);
+  const [zoom, setZoom] = useState(1);
+  const pinchRef = useRef<{ dist: number; startZoom: number } | null>(null);
 
   // Voice memo recording & playback
   const [isRecording, setIsRecording] = useState(false);
@@ -347,17 +349,27 @@ export const NotesView: React.FC<NotesViewProps> = ({ timetable, onToast }) => {
     );
   };
 
-  const handleMoveItems = (
+  const handleTransformItems = (
     pageId: string,
     strokeIds: string[],
     shapeIds: string[],
-    dx: number,
-    dy: number
+    tf: LassoTransform
   ) => {
     if (!activeNote) return;
     pushUndo(pageId);
     const stSet = new Set(strokeIds);
     const shSet = new Set(shapeIds);
+    const cos = Math.cos(tf.angle);
+    const sin = Math.sin(tf.angle);
+    const applyPt = (x: number, y: number) => {
+      const vx = (x - tf.cx) * tf.scale;
+      const vy = (y - tf.cy) * tf.scale;
+      return {
+        x: tf.cx + (vx * cos - vy * sin) + tf.dx,
+        y: tf.cy + (vx * sin + vy * cos) + tf.dy,
+      };
+    };
+
     persistNote(
       {
         ...activeNote,
@@ -369,21 +381,57 @@ export const NotesView: React.FC<NotesViewProps> = ({ timetable, onToast }) => {
               stSet.has(s.id)
                 ? {
                     ...s,
-                    points: s.points.map((pt) => ({ ...pt, x: pt.x + dx, y: pt.y + dy })),
+                    size: Math.max(1.5, Math.min(24, s.size * tf.scale)),
+                    points: s.points.map((pt) => {
+                      const next = applyPt(pt.x, pt.y);
+                      return { ...pt, x: next.x, y: next.y };
+                    }),
                   }
                 : s
             ),
-            shapes: (p.shapes || []).map((sh) =>
-              shSet.has(sh.id)
-                ? { ...sh, x1: sh.x1 + dx, y1: sh.y1 + dy, x2: sh.x2 + dx, y2: sh.y2 + dy }
-                : sh
-            ),
+            shapes: (p.shapes || []).map((sh) => {
+              if (!shSet.has(sh.id)) return sh;
+              const p1 = applyPt(sh.x1, sh.y1);
+              const p2 = applyPt(sh.x2, sh.y2);
+              return {
+                ...sh,
+                size: Math.max(1.5, Math.min(24, sh.size * tf.scale)),
+                x1: p1.x,
+                y1: p1.y,
+                x2: p2.x,
+                y2: p2.y,
+              };
+            }),
           };
         }),
         updatedAt: Date.now(),
       },
       true
     );
+  };
+
+  // Two-finger pinch-zoom gesture handlers for tablets & phones
+  const handleDeskTouchStart = (e: React.TouchEvent<HTMLDivElement>) => {
+    if (e.touches.length === 2) {
+      const dx = e.touches[0].clientX - e.touches[1].clientX;
+      const dy = e.touches[0].clientY - e.touches[1].clientY;
+      pinchRef.current = { dist: Math.hypot(dx, dy), startZoom: zoom };
+    }
+  };
+
+  const handleDeskTouchMove = (e: React.TouchEvent<HTMLDivElement>) => {
+    if (e.touches.length === 2 && pinchRef.current && pinchRef.current.dist > 10) {
+      e.preventDefault();
+      const dx = e.touches[0].clientX - e.touches[1].clientX;
+      const dy = e.touches[0].clientY - e.touches[1].clientY;
+      const ratio = Math.hypot(dx, dy) / pinchRef.current.dist;
+      const next = Math.max(0.75, Math.min(2.5, Math.round(pinchRef.current.startZoom * ratio * 20) / 20));
+      setZoom(next);
+    }
+  };
+
+  const handleDeskTouchEnd = () => {
+    pinchRef.current = null;
   };
 
   const handleAddSticker = (emoji: string) => {
@@ -931,6 +979,18 @@ export const NotesView: React.FC<NotesViewProps> = ({ timetable, onToast }) => {
                         </button>
                       ))}
                     </div>
+                    <button
+                      type="button"
+                      className={`dd-item ${activeNote.darkPaper ? 'selected' : ''}`}
+                      style={{ border: '1.5px solid var(--border-soft)', justifyContent: 'center', marginTop: 2 }}
+                      onClick={() => {
+                        const next = !activeNote.darkPaper;
+                        persistNote({ ...activeNote, darkPaper: next, updatedAt: Date.now() }, true);
+                        onToast(next ? 'Dark Paper Mode ON — cozy night studying 🌙' : 'Light Paper Mode ON ☀️');
+                      }}
+                    >
+                      {activeNote.darkPaper ? '🌙 Dark Paper: On' : '☀️ Dark Paper: Off'}
+                    </button>
                   </>
                 )}
 
@@ -1096,50 +1156,108 @@ export const NotesView: React.FC<NotesViewProps> = ({ timetable, onToast }) => {
                 {activeNote.pages.length} page{activeNote.pages.length === 1 ? '' : 's'} · Auto-saved
               </span>
             </div>
-            <button
-              type="button"
-              className="btn-soft sakura-active"
-              style={{ padding: '6px 12px', fontSize: '0.74rem' }}
-              onClick={handleAddPage}
-            >
-              <Plus size={14} /> Add Page
-            </button>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+              <div
+                style={{
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: 2,
+                  background: '#FFFFFF',
+                  border: '1.5px solid var(--border-soft)',
+                  borderRadius: 999,
+                  padding: '2px 5px',
+                  fontSize: '0.7rem',
+                  fontWeight: 700,
+                }}
+                aria-label="Page zoom controls"
+              >
+                <button
+                  type="button"
+                  onClick={() => setZoom((z) => Math.max(0.75, Math.round((z - 0.25) * 100) / 100))}
+                  style={{ border: 'none', background: 'transparent', color: 'var(--cocoa)', cursor: 'pointer', padding: '2px 6px', fontWeight: 700 }}
+                  aria-label="Zoom out"
+                >
+                  −
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setZoom(1)}
+                  style={{ border: 'none', background: 'transparent', color: 'var(--cocoa)', cursor: 'pointer', padding: '2px 4px', fontFamily: 'inherit', fontWeight: 700, fontSize: '0.68rem' }}
+                  title="Reset zoom to 100%"
+                >
+                  {Math.round(zoom * 100)}%
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setZoom((z) => Math.min(2.5, Math.round((z + 0.25) * 100) / 100))}
+                  style={{ border: 'none', background: 'transparent', color: 'var(--cocoa)', cursor: 'pointer', padding: '2px 6px', fontWeight: 700 }}
+                  aria-label="Zoom in"
+                >
+                  +
+                </button>
+              </div>
+              <button
+                type="button"
+                className="btn-soft sakura-active"
+                style={{ padding: '6px 12px', fontSize: '0.74rem' }}
+                onClick={handleAddPage}
+              >
+                <Plus size={14} /> Add Page
+              </button>
+            </div>
           </div>
 
-          {activeNote.pages.map((page, idx) => (
-            <NoteA4Page
-              key={page.id}
-              noteTitle={activeNote.title}
-              page={page}
-              pageIndex={idx}
-              totalPages={activeNote.pages.length}
-              paperStyle={activeNote.paper}
-              toolMode={toolMode}
-              shapeKind={shapeKind}
-              inkColor={inkColor}
-              inkSize={inkSize}
-              palmReject={palmReject}
-              onFocusPage={() => setActivePageId(page.id)}
-              onTitleChange={(title) =>
-                persistNote({ ...activeNote, title, updatedAt: Date.now() })
-              }
-              onHtmlChange={(html) =>
-                persistNote({
-                  ...activeNote,
-                  pages: activeNote.pages.map((p) => (p.id === page.id ? { ...p, html } : p)),
-                  updatedAt: Date.now(),
-                })
-              }
-              onAddStroke={(stroke) => handleAddStroke(page.id, stroke)}
-              onAddShape={(shape) => handleAddShape(page.id, shape)}
-              onEraseItems={(sIds, shIds) => handleEraseItems(page.id, sIds, shIds)}
-              onMoveItems={(sIds, shIds, dx, dy) => handleMoveItems(page.id, sIds, shIds, dx, dy)}
-              onUpdateSticker={(id, x, y) => handleUpdateSticker(page.id, id, x, y)}
-              onDeleteSticker={(id) => handleDeleteSticker(page.id, id)}
-              onDeletePage={() => handleDeletePage(page.id)}
-              onToast={onToast}
-            />
-          ))}
+          <div
+            className="a4-zoom-viewport"
+            onTouchStart={handleDeskTouchStart}
+            onTouchMove={handleDeskTouchMove}
+            onTouchEnd={handleDeskTouchEnd}
+            onTouchCancel={handleDeskTouchEnd}
+          >
+            <div
+              className="a4-zoom-stage"
+              style={{
+                width: zoom > 1 ? `${Math.round(zoom * 100)}%` : '100%',
+                transform: zoom < 1 ? `scale(${zoom})` : 'none',
+              }}
+            >
+              {activeNote.pages.map((page, idx) => (
+                <NoteA4Page
+                  key={page.id}
+                  noteTitle={activeNote.title}
+                  page={page}
+                  pageIndex={idx}
+                  totalPages={activeNote.pages.length}
+                  paperStyle={activeNote.paper}
+                  darkPaper={activeNote.darkPaper}
+                  toolMode={toolMode}
+                  shapeKind={shapeKind}
+                  inkColor={inkColor}
+                  inkSize={inkSize}
+                  palmReject={palmReject}
+                  onFocusPage={() => setActivePageId(page.id)}
+                  onTitleChange={(title) =>
+                    persistNote({ ...activeNote, title, updatedAt: Date.now() })
+                  }
+                  onHtmlChange={(html) =>
+                    persistNote({
+                      ...activeNote,
+                      pages: activeNote.pages.map((p) => (p.id === page.id ? { ...p, html } : p)),
+                      updatedAt: Date.now(),
+                    })
+                  }
+                  onAddStroke={(stroke) => handleAddStroke(page.id, stroke)}
+                  onAddShape={(shape) => handleAddShape(page.id, shape)}
+                  onEraseItems={(sIds, shIds) => handleEraseItems(page.id, sIds, shIds)}
+                  onTransformItems={(sIds, shIds, tf) => handleTransformItems(page.id, sIds, shIds, tf)}
+                  onUpdateSticker={(id, x, y) => handleUpdateSticker(page.id, id, x, y)}
+                  onDeleteSticker={(id) => handleDeleteSticker(page.id, id)}
+                  onDeletePage={() => handleDeletePage(page.id)}
+                  onToast={onToast}
+                />
+              ))}
+            </div>
+          </div>
 
           <button
             type="button"

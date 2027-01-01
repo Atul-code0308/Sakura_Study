@@ -4,11 +4,12 @@ export type PaperStyle = 'plain' | 'lined' | 'dotted' | 'grid';
 export type NoteToolMode = 'type' | 'pen' | 'fountain' | 'highlighter' | 'shape' | 'lasso' | 'eraser';
 export type ShapeKind = 'line' | 'rect' | 'circle';
 
-/** A single captured stylus/mouse/touch point in normalized A4 coordinates (x/y in 0..1 of page width/height, p = pressure) */
+/** A single captured stylus/mouse/touch point in normalized A4 coordinates (x/y in 0..1 of page width/height, p = pressure, t = tilt 0..1) */
 export interface InkPoint {
   x: number;
   y: number;
   p: number;
+  t?: number;
 }
 
 /** Vector stroke stored directly in IndexedDB so ink stays razor-sharp at any zoom or rotation! */
@@ -66,6 +67,7 @@ export interface StudyNote {
   color: PastelColor;
   paper: PaperStyle;
   pinned: boolean;
+  darkPaper?: boolean;
   linkedSubject?: string;
   isPdf?: boolean;
   memos?: NoteVoiceMemo[];

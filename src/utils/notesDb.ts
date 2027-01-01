@@ -128,6 +128,7 @@ export async function importNotesFromFile(file: File): Promise<number> {
       color: n.color || 'sakura',
       paper: n.paper || 'lined',
       pinned: Boolean(n.pinned),
+      darkPaper: Boolean(n.darkPaper),
       linkedSubject: typeof n.linkedSubject === 'string' ? n.linkedSubject : undefined,
       isPdf: Boolean(n.isPdf),
       memos: Array.isArray(n.memos) ? n.memos : [],

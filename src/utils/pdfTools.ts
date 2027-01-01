@@ -162,7 +162,7 @@ export async function exportNoteToPdf(note: StudyNote): Promise<void> {
     canvas.width = pageW;
     canvas.height = pageH;
     const ctx = canvas.getContext('2d')!;
-    ctx.fillStyle = '#FFFFFF';
+    ctx.fillStyle = note.darkPaper && !page.bgImage ? '#2B212A' : '#FFFFFF';
     ctx.fillRect(0, 0, pageW, pageH);
 
     // Draw imported PDF slide background OR paper lines/dots/grid
@@ -217,11 +217,11 @@ export async function exportNoteToPdf(note: StudyNote): Promise<void> {
 
     // Header title
     if (!page.bgImage) {
-      ctx.fillStyle = '#4A3540';
+      ctx.fillStyle = note.darkPaper ? '#F9EEF2' : '#4A3540';
       ctx.font = 'bold 42px sans-serif';
       const head = i === 0 ? note.title.trim() || 'Untitled Note' : `${note.title.trim() || 'Untitled Note'} — Page ${i + 1}`;
       ctx.fillText(head, 110, 105);
-      ctx.strokeStyle = '#FFD1DF';
+      ctx.strokeStyle = note.darkPaper ? '#463544' : '#FFD1DF';
       ctx.lineWidth = 3;
       ctx.beginPath();
       ctx.moveTo(60, 130);
@@ -241,7 +241,7 @@ export async function exportNoteToPdf(note: StudyNote): Promise<void> {
       .replace(/&gt;/g, '>')
       .trim();
     if (plain) {
-      ctx.fillStyle = '#4A3540';
+      ctx.fillStyle = note.darkPaper ? '#F9EEF2' : '#4A3540';
       ctx.font = '26px sans-serif';
       wrapText(ctx, plain, 110, 185, pageW - 200, 44);
     }

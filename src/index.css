@@ -1349,6 +1349,72 @@ html, body {
   color: var(--cocoa-light);
 }
 
+/* Cozy Dark Paper Mode for late-night tablet studying */
+.a4-sheet.dark-paper {
+  background: #2B212A;
+  border-color: #463544;
+  color: #F9EEF2;
+  box-shadow: 0 18px 40px -14px rgba(24, 14, 24, 0.55);
+}
+
+.a4-sheet.dark-paper .a4-sheet-head,
+.a4-sheet.dark-paper .a4-sheet-foot {
+  background: #241B23;
+  border-color: #3E2F3D;
+  color: #C7B2BD;
+}
+
+.a4-sheet.dark-paper .a4-title-input,
+.a4-sheet.dark-paper .a4-editable {
+  color: #F9EEF2;
+}
+
+.a4-sheet.dark-paper .a4-title-input::placeholder,
+.a4-sheet.dark-paper .a4-editable:empty::before {
+  color: #8E7585;
+}
+
+.a4-sheet.dark-paper .a4-paper-lined {
+  background-image: repeating-linear-gradient(
+    to bottom,
+    transparent 0px,
+    transparent 27px,
+    rgba(255, 179, 198, 0.16) 27px,
+    rgba(255, 179, 198, 0.16) 28px
+  );
+  border-left-color: rgba(255, 143, 171, 0.36);
+}
+
+.a4-sheet.dark-paper .a4-paper-dotted {
+  background-image: radial-gradient(rgba(200, 182, 255, 0.32) 1.25px, transparent 1.25px);
+}
+
+.a4-sheet.dark-paper .a4-paper-grid {
+  background-image:
+    linear-gradient(to right, rgba(255, 179, 198, 0.12) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(255, 179, 198, 0.12) 1px, transparent 1px);
+}
+
+/* Pinch-zoom / pan desk viewport */
+.a4-zoom-viewport {
+  width: 100%;
+  overflow: auto;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  padding: 2px;
+}
+
+.a4-zoom-stage {
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 18px;
+  transform-origin: top center;
+  transition: transform 0.06s linear;
+}
+
 /* Cute auto-dismissing status toast pill */
 .status-toast {
   position: absolute;

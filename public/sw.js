@@ -1,4 +1,4 @@
-const CACHE_NAME = 'sakura-study-v7';
+const CACHE_NAME = 'sakura-study-v8';
 
 self.addEventListener('install', (event) => {
   self.skipWaiting();
