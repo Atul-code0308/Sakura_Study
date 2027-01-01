@@ -47,6 +47,7 @@ interface NoteA4PageProps {
   onDeleteSticker: (stickerId: string) => void;
   onDeletePage: () => void;
   onFocusPage: () => void;
+  onAutoEnableStylusOnly?: () => void;
   onToast: (msg: string) => void;
 }
 
@@ -245,6 +246,7 @@ export const NoteA4Page: React.FC<NoteA4PageProps> = ({
   onDeleteSticker,
   onDeletePage,
   onFocusPage,
+  onAutoEnableStylusOnly,
   onToast,
 }) => {
   const wrapRef = useRef<HTMLDivElement | null>(null);
@@ -424,7 +426,12 @@ export const NoteA4Page: React.FC<NoteA4PageProps> = ({
 
   const handlePointerDown = (e: React.PointerEvent<HTMLCanvasElement>) => {
     if (toolMode === 'type') return;
+    // Stylus-Only mode: completely ignore finger/palm touches so 1 finger scrolls & 2 fingers pinch-zoom!
     if (palmReject && e.pointerType === 'touch') return;
+    // Auto-enable Stylus-Only mode the first time a real stylus touches the page!
+    if (!palmReject && e.pointerType === 'pen' && onAutoEnableStylusOnly) {
+      onAutoEnableStylusOnly();
+    }
     if (e.button !== 0 && e.button !== 5 && e.buttons !== 32) return;
 
     e.preventDefault();
@@ -685,6 +692,7 @@ export const NoteA4Page: React.FC<NoteA4PageProps> = ({
   };
 
   const handleStickerDown = (e: React.PointerEvent<HTMLDivElement>, st: NoteSticker) => {
+    if (palmReject && e.pointerType === 'touch') return;
     e.stopPropagation();
     e.currentTarget.setPointerCapture(e.pointerId);
     setActiveStickerId(st.id);
@@ -698,6 +706,7 @@ export const NoteA4Page: React.FC<NoteA4PageProps> = ({
   };
 
   const handleStickerMove = (e: React.PointerEvent<HTMLDivElement>, st: NoteSticker) => {
+    if (palmReject && e.pointerType === 'touch') return;
     const drag = stickerDragRef.current;
     const wrap = wrapRef.current;
     if (!drag || drag.id !== st.id || !wrap) return;
@@ -813,7 +822,8 @@ export const NoteA4Page: React.FC<NoteA4PageProps> = ({
           className="a4-ink-canvas"
           style={{
             pointerEvents: isDrawingMode ? 'auto' : 'none',
-            touchAction: isDrawingMode ? 'none' : 'auto',
+            // Crucial! When Stylus-Only (palmReject) is ON, let fingers scroll & pinch-zoom natively!
+            touchAction: isDrawingMode ? (palmReject ? 'pan-x pan-y pinch-zoom' : 'none') : 'auto',
             cursor:
               toolMode === 'eraser'
                 ? 'cell'
@@ -839,7 +849,7 @@ export const NoteA4Page: React.FC<NoteA4PageProps> = ({
               fontSize: '2.1rem',
               lineHeight: 1,
               cursor: 'grab',
-              touchAction: 'none',
+              touchAction: palmReject ? 'pan-x pan-y pinch-zoom' : 'none',
               userSelect: 'none',
               zIndex: 8,
               padding: 3,

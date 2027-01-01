@@ -93,11 +93,30 @@ export const NotesView: React.FC<NotesViewProps> = ({ timetable, onToast }) => {
   const [shapeKind, setShapeKind] = useState<ShapeKind>('rect');
   const [inkColor, setInkColor] = useState('#4A3540');
   const [inkSize, setInkSize] = useState(3.5);
-  const [palmReject, setPalmReject] = useState(false);
+  const [palmReject, setPalmReject] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem('sakura_stylus_only') === '1';
+    } catch {
+      return false;
+    }
+  });
   const [activePageId, setActivePageId] = useState<string | null>(null);
   const [undoStack, setUndoStack] = useState<UndoEntry[]>([]);
   const [zoom, setZoom] = useState(1);
+  const zoomRef = useRef(1);
   const pinchRef = useRef<{ dist: number; startZoom: number } | null>(null);
+  const viewportRef = useRef<HTMLDivElement | null>(null);
+
+  zoomRef.current = zoom;
+
+  const updateStylusOnly = (next: boolean) => {
+    setPalmReject(next);
+    try {
+      localStorage.setItem('sakura_stylus_only', next ? '1' : '0');
+    } catch {
+      // ignore storage errors
+    }
+  };
 
   // Voice memo recording & playback
   const [isRecording, setIsRecording] = useState(false);
@@ -410,29 +429,46 @@ export const NotesView: React.FC<NotesViewProps> = ({ timetable, onToast }) => {
     );
   };
 
-  // Two-finger pinch-zoom gesture handlers for tablets & phones
-  const handleDeskTouchStart = (e: React.TouchEvent<HTMLDivElement>) => {
-    if (e.touches.length === 2) {
-      const dx = e.touches[0].clientX - e.touches[1].clientX;
-      const dy = e.touches[0].clientY - e.touches[1].clientY;
-      pinchRef.current = { dist: Math.hypot(dx, dy), startZoom: zoom };
-    }
-  };
+  // Two-finger pinch-zoom gesture (non-passive native listener so scrolling stays smooth
+  // and 2-finger pinch zooms the A4 sheet cleanly without passive event warnings)
+  useEffect(() => {
+    const el = viewportRef.current;
+    if (!el) return;
 
-  const handleDeskTouchMove = (e: React.TouchEvent<HTMLDivElement>) => {
-    if (e.touches.length === 2 && pinchRef.current && pinchRef.current.dist > 10) {
-      e.preventDefault();
-      const dx = e.touches[0].clientX - e.touches[1].clientX;
-      const dy = e.touches[0].clientY - e.touches[1].clientY;
-      const ratio = Math.hypot(dx, dy) / pinchRef.current.dist;
-      const next = Math.max(0.75, Math.min(2.5, Math.round(pinchRef.current.startZoom * ratio * 20) / 20));
-      setZoom(next);
-    }
-  };
+    const onTouchStart = (e: TouchEvent) => {
+      if (e.touches.length === 2) {
+        const dx = e.touches[0].clientX - e.touches[1].clientX;
+        const dy = e.touches[0].clientY - e.touches[1].clientY;
+        pinchRef.current = { dist: Math.hypot(dx, dy), startZoom: zoomRef.current };
+      }
+    };
 
-  const handleDeskTouchEnd = () => {
-    pinchRef.current = null;
-  };
+    const onTouchMove = (e: TouchEvent) => {
+      if (e.touches.length === 2 && pinchRef.current && pinchRef.current.dist > 10) {
+        e.preventDefault();
+        const dx = e.touches[0].clientX - e.touches[1].clientX;
+        const dy = e.touches[0].clientY - e.touches[1].clientY;
+        const ratio = Math.hypot(dx, dy) / pinchRef.current.dist;
+        const next = Math.max(0.75, Math.min(2.5, Math.round(pinchRef.current.startZoom * ratio * 20) / 20));
+        setZoom(next);
+      }
+    };
+
+    const onTouchEnd = () => {
+      pinchRef.current = null;
+    };
+
+    el.addEventListener('touchstart', onTouchStart, { passive: true });
+    el.addEventListener('touchmove', onTouchMove, { passive: false });
+    el.addEventListener('touchend', onTouchEnd, { passive: true });
+    el.addEventListener('touchcancel', onTouchEnd, { passive: true });
+    return () => {
+      el.removeEventListener('touchstart', onTouchStart);
+      el.removeEventListener('touchmove', onTouchMove);
+      el.removeEventListener('touchend', onTouchEnd);
+      el.removeEventListener('touchcancel', onTouchEnd);
+    };
+  }, [activeNoteId]);
 
   const handleAddSticker = (emoji: string) => {
     if (!activeNote) return;
@@ -846,15 +882,15 @@ export const NotesView: React.FC<NotesViewProps> = ({ timetable, onToast }) => {
                   style={{ border: '1.5px solid var(--border-soft)', justifyContent: 'center' }}
                   onClick={() => {
                     const next = !palmReject;
-                    setPalmReject(next);
+                    updateStylusOnly(next);
                     onToast(
                       next
-                        ? 'Palm Rejection ON: finger touch ignored while stylus writes!'
-                        : 'Palm Rejection OFF: both finger & stylus draw.'
+                        ? 'Stylus-Only ON: only stylus draws; fingers scroll & pinch-zoom!'
+                        : 'Stylus-Only OFF: both finger & stylus can draw.'
                     );
                   }}
                 >
-                  Palm Reject: {palmReject ? 'On' : 'Off'}
+                  {palmReject ? '✍️ Stylus-Only: On' : '✋ Stylus-Only: Off'}
                 </button>
                 <div style={{ display: 'flex', gap: 6 }}>
                   <button
@@ -1155,6 +1191,23 @@ export const NotesView: React.FC<NotesViewProps> = ({ timetable, onToast }) => {
               <span className="badge mint">
                 {activeNote.pages.length} page{activeNote.pages.length === 1 ? '' : 's'} · Auto-saved
               </span>
+              <button
+                type="button"
+                className={`btn-soft ${palmReject ? 'sakura-active' : ''}`}
+                style={{ padding: '4px 9px', fontSize: '0.67rem' }}
+                onClick={() => {
+                  const next = !palmReject;
+                  updateStylusOnly(next);
+                  onToast(
+                    next
+                      ? 'Stylus-Only ON: only stylus draws; fingers scroll & pinch-zoom!'
+                      : 'Stylus-Only OFF: both finger & stylus can draw.'
+                  );
+                }}
+                title="Toggle Stylus-Only writing (fingers scroll & zoom)"
+              >
+                {palmReject ? '✍️ Stylus Only' : '✋ Touch + Pen'}
+              </button>
             </div>
             <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
               <div
@@ -1208,11 +1261,8 @@ export const NotesView: React.FC<NotesViewProps> = ({ timetable, onToast }) => {
           </div>
 
           <div
+            ref={viewportRef}
             className="a4-zoom-viewport"
-            onTouchStart={handleDeskTouchStart}
-            onTouchMove={handleDeskTouchMove}
-            onTouchEnd={handleDeskTouchEnd}
-            onTouchCancel={handleDeskTouchEnd}
           >
             <div
               className="a4-zoom-stage"
@@ -1253,6 +1303,10 @@ export const NotesView: React.FC<NotesViewProps> = ({ timetable, onToast }) => {
                   onUpdateSticker={(id, x, y) => handleUpdateSticker(page.id, id, x, y)}
                   onDeleteSticker={(id) => handleDeleteSticker(page.id, id)}
                   onDeletePage={() => handleDeletePage(page.id)}
+                  onAutoEnableStylusOnly={() => {
+                    updateStylusOnly(true);
+                    onToast('Stylus detected! Only stylus draws — fingers scroll & zoom.');
+                  }}
                   onToast={onToast}
                 />
               ))}
