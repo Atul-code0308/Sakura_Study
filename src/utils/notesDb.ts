@@ -129,10 +129,15 @@ export async function importNotesFromFile(file: File): Promise<number> {
       paper: n.paper || 'lined',
       pinned: Boolean(n.pinned),
       linkedSubject: typeof n.linkedSubject === 'string' ? n.linkedSubject : undefined,
+      isPdf: Boolean(n.isPdf),
+      memos: Array.isArray(n.memos) ? n.memos : [],
       pages: n.pages.map((p, i) => ({
         id: p.id || `pg-${Date.now()}-${i}`,
         html: typeof p.html === 'string' ? p.html : '',
         strokes: Array.isArray(p.strokes) ? p.strokes : [],
+        shapes: Array.isArray(p.shapes) ? p.shapes : [],
+        stickers: Array.isArray(p.stickers) ? p.stickers : [],
+        bgImage: typeof p.bgImage === 'string' ? p.bgImage : undefined,
       })),
       createdAt: typeof n.createdAt === 'number' ? n.createdAt : Date.now(),
       updatedAt: typeof n.updatedAt === 'number' ? n.updatedAt : Date.now(),
@@ -153,7 +158,9 @@ export function createBlankNote(folder = 'General', linkedSubject?: string): Stu
     paper: 'lined',
     pinned: false,
     linkedSubject,
-    pages: [{ id: `pg-${now}-1`, html: '', strokes: [] }],
+    isPdf: false,
+    memos: [],
+    pages: [{ id: `pg-${now}-1`, html: '', strokes: [], shapes: [], stickers: [] }],
     createdAt: now,
     updatedAt: now,
   };
@@ -168,6 +175,10 @@ export function extractExcerpt(note: StudyNote): string {
     .trim();
   if (text) return text.slice(0, 96) + (text.length > 96 ? '…' : '');
   const strokeCount = note.pages.reduce((sum, p) => sum + p.strokes.length, 0);
-  if (strokeCount > 0) return `Handwritten note (${strokeCount} stroke${strokeCount === 1 ? '' : 's'})`;
+  const shapeCount = note.pages.reduce((sum, p) => sum + (p.shapes?.length || 0), 0);
+  if (note.isPdf) return `PDF document (${note.pages.length} page${note.pages.length === 1 ? '' : 's'}) — tap to annotate`;
+  if (strokeCount + shapeCount > 0) {
+    return `Handwritten note (${strokeCount + shapeCount} mark${strokeCount + shapeCount === 1 ? '' : 's'})`;
+  }
   return 'Blank A4 sheet — tap to type or write with stylus';
 }

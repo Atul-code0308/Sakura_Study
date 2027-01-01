@@ -3,14 +3,22 @@ import {
   ArrowLeft,
   BookOpen,
   ChevronDown,
+  Circle,
   Download,
   Eraser,
   FilePlus2,
+  FileUp,
   Highlighter,
+  Lasso,
+  Mic,
+  Minus,
   PenTool,
   Pin,
+  Play,
   Plus,
   Search,
+  Sparkles,
+  Square,
   Trash2,
   Type,
   Undo2,
@@ -18,10 +26,14 @@ import {
 } from 'lucide-react';
 import {
   InkStroke,
+  NoteShape,
+  NoteSticker,
   NoteToolMode,
+  NoteVoiceMemo,
   PASTEL_PALETTE,
   PaperStyle,
   PastelColor,
+  ShapeKind,
   StudyNote,
   TimetableBlock,
 } from '../types';
@@ -34,6 +46,7 @@ import {
   putNote,
   removeNote,
 } from '../utils/notesDb';
+import { exportNoteToPdf, importPdfAsNote } from '../utils/pdfTools';
 import { NoteA4Page } from './NoteA4Page';
 
 interface NotesViewProps {
@@ -50,7 +63,20 @@ const INK_COLORS = [
   { hex: '#F4C44E', label: 'Butter' },
 ];
 
-const DEFAULT_FOLDERS = ['General', 'Study', 'Lecture', 'Homework', 'Exam Prep'];
+const STICKERS = ['🌸', '🐼', '⭐', '🎀', '💡', '✅', '❤️', '✨'];
+const DEFAULT_FOLDERS = ['General', 'Study', 'Lecture', 'Homework', 'Exam Prep', 'PDF Slides'];
+
+interface UndoEntry {
+  pageId: string;
+  prevStrokes: InkStroke[];
+  prevShapes: NoteShape[];
+}
+
+function formatSec(sec: number): string {
+  const m = Math.floor(sec / 60);
+  const s = sec % 60;
+  return `${m}:${String(s).padStart(2, '0')}`;
+}
 
 export const NotesView: React.FC<NotesViewProps> = ({ timetable, onToast }) => {
   const [notes, setNotes] = useState<StudyNote[]>([]);
@@ -58,29 +84,45 @@ export const NotesView: React.FC<NotesViewProps> = ({ timetable, onToast }) => {
   const [activeNoteId, setActiveNoteId] = useState<string | null>(null);
   const [search, setSearch] = useState('');
   const [folderFilter, setFolderFilter] = useState('All');
+  const [importingPdf, setImportingPdf] = useState(false);
+  const [exportingPdf, setExportingPdf] = useState(false);
 
-  // A4 Editor toolbar state (clean single-row dropdowns!)
-  const [openDropdown, setOpenDropdown] = useState<null | 'mode' | 'ink' | 'text' | 'page'>(null);
+  // Clean single-row category dropdown toolbar state
+  const [openDropdown, setOpenDropdown] = useState<null | 'mode' | 'ink' | 'text' | 'page' | 'stickers'>(null);
   const [toolMode, setToolMode] = useState<NoteToolMode>('type');
+  const [shapeKind, setShapeKind] = useState<ShapeKind>('rect');
   const [inkColor, setInkColor] = useState('#4A3540');
   const [inkSize, setInkSize] = useState(3.5);
   const [palmReject, setPalmReject] = useState(false);
   const [activePageId, setActivePageId] = useState<string | null>(null);
-  const [undoStack, setUndoStack] = useState<{ pageId: string; prevStrokes: InkStroke[] }[]>([]);
+  const [undoStack, setUndoStack] = useState<UndoEntry[]>([]);
+
+  // Voice memo recording & playback
+  const [isRecording, setIsRecording] = useState(false);
+  const [recSec, setRecSec] = useState(0);
+  const [playingMemoId, setPlayingMemoId] = useState<string | null>(null);
+  const recorderRef = useRef<MediaRecorder | null>(null);
+  const recChunksRef = useRef<Blob[]>([]);
+  const recTimerRef = useRef<number | null>(null);
+  const recSecRef = useRef(0);
+  const audioPlayerRef = useRef<HTMLAudioElement | null>(null);
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const pdfInputRef = useRef<HTMLInputElement | null>(null);
   const toolbarRef = useRef<HTMLDivElement | null>(null);
   const saveTimerRef = useRef<number | null>(null);
 
-  // Load all unlimited notes from IndexedDB
   useEffect(() => {
     void getAllNotes().then((list) => {
       setNotes(list);
       setLoaded(true);
     });
+    return () => {
+      if (recTimerRef.current) window.clearInterval(recTimerRef.current);
+      audioPlayerRef.current?.pause();
+    };
   }, []);
 
-  // Close dropdown menus when clicking outside
   useEffect(() => {
     const onDocClick = (e: MouseEvent) => {
       if (toolbarRef.current && !toolbarRef.current.contains(e.target as Node)) {
@@ -112,7 +154,6 @@ export const NotesView: React.FC<NotesViewProps> = ({ timetable, onToast }) => {
     [notes, activeNoteId]
   );
 
-  // Available folders (defaults + any custom + Timetable subjects)
   const folders = useMemo(() => {
     const set = new Set<string>(['All', ...DEFAULT_FOLDERS]);
     notes.forEach((n) => set.add(n.folder));
@@ -140,6 +181,15 @@ export const NotesView: React.FC<NotesViewProps> = ({ timetable, onToast }) => {
     });
   }, [notes, folderFilter, search]);
 
+  const pushUndo = (pageId: string) => {
+    const target = activeNote?.pages.find((p) => p.id === pageId);
+    if (!target) return;
+    setUndoStack((prev) => [
+      ...prev.slice(-29),
+      { pageId, prevStrokes: target.strokes, prevShapes: target.shapes || [] },
+    ]);
+  };
+
   const handleCreateNote = async () => {
     const folder = folderFilter === 'All' ? 'General' : folderFilter;
     const fresh = createBlankNote(folder);
@@ -153,11 +203,48 @@ export const NotesView: React.FC<NotesViewProps> = ({ timetable, onToast }) => {
     onToast('Created a fresh unlimited A4 note 🌸');
   };
 
+  const handleImportPdf = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    setImportingPdf(true);
+    onToast('Importing PDF pages offline…');
+    try {
+      const pdfNote = await importPdfAsNote(file, 'PDF Slides');
+      await putNote(pdfNote);
+      setNotes((prev) => [pdfNote, ...prev]);
+      setActiveNoteId(pdfNote.id);
+      setActivePageId(pdfNote.pages[0]?.id || null);
+      setUndoStack([]);
+      setToolMode('pen');
+      onToast(`Imported ${pdfNote.pages.length} PDF page${pdfNote.pages.length === 1 ? '' : 's'} — ready to annotate!`);
+    } catch {
+      onToast('Could not open that PDF file');
+    } finally {
+      setImportingPdf(false);
+    }
+  };
+
+  const handleExportPdf = async () => {
+    if (!activeNote || exportingPdf) return;
+    setExportingPdf(true);
+    setOpenDropdown(null);
+    onToast('Generating printable A4 PDF…');
+    try {
+      await exportNoteToPdf(activeNote);
+      onToast('Exported note as PDF ✓');
+    } catch {
+      onToast('Could not export PDF');
+    } finally {
+      setExportingPdf(false);
+    }
+  };
+
   const handleOpenNote = (note: StudyNote) => {
     setActiveNoteId(note.id);
     setActivePageId(note.pages[0]?.id || null);
     setUndoStack([]);
-    setToolMode('type');
+    setToolMode(note.isPdf ? 'pen' : 'type');
     setOpenDropdown(null);
   };
 
@@ -178,7 +265,13 @@ export const NotesView: React.FC<NotesViewProps> = ({ timetable, onToast }) => {
 
   const handleAddPage = () => {
     if (!activeNote) return;
-    const newPage = { id: `pg-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`, html: '', strokes: [] };
+    const newPage = {
+      id: `pg-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
+      html: '',
+      strokes: [],
+      shapes: [],
+      stickers: [],
+    };
     const updated: StudyNote = {
       ...activeNote,
       pages: [...activeNote.pages, newPage],
@@ -203,33 +296,155 @@ export const NotesView: React.FC<NotesViewProps> = ({ timetable, onToast }) => {
 
   const handleAddStroke = (pageId: string, stroke: InkStroke) => {
     if (!activeNote) return;
-    const targetPage = activeNote.pages.find((p) => p.id === pageId);
-    if (!targetPage) return;
-    setUndoStack((prev) => [...prev.slice(-29), { pageId, prevStrokes: targetPage.strokes }]);
-    const updated: StudyNote = {
-      ...activeNote,
-      pages: activeNote.pages.map((p) =>
-        p.id === pageId ? { ...p, strokes: [...p.strokes, stroke] } : p
-      ),
-      updatedAt: Date.now(),
-    };
-    persistNote(updated, true);
+    pushUndo(pageId);
+    persistNote(
+      {
+        ...activeNote,
+        pages: activeNote.pages.map((p) =>
+          p.id === pageId ? { ...p, strokes: [...p.strokes, stroke] } : p
+        ),
+        updatedAt: Date.now(),
+      },
+      true
+    );
   };
 
-  const handleEraseStrokeIds = (pageId: string, ids: string[]) => {
-    if (!activeNote || ids.length === 0) return;
-    const targetPage = activeNote.pages.find((p) => p.id === pageId);
-    if (!targetPage) return;
-    const idSet = new Set(ids);
-    setUndoStack((prev) => [...prev.slice(-29), { pageId, prevStrokes: targetPage.strokes }]);
-    const updated: StudyNote = {
-      ...activeNote,
-      pages: activeNote.pages.map((p) =>
-        p.id === pageId ? { ...p, strokes: p.strokes.filter((s) => !idSet.has(s.id)) } : p
-      ),
-      updatedAt: Date.now(),
+  const handleAddShape = (pageId: string, shape: NoteShape) => {
+    if (!activeNote) return;
+    pushUndo(pageId);
+    persistNote(
+      {
+        ...activeNote,
+        pages: activeNote.pages.map((p) =>
+          p.id === pageId ? { ...p, shapes: [...(p.shapes || []), shape] } : p
+        ),
+        updatedAt: Date.now(),
+      },
+      true
+    );
+  };
+
+  const handleEraseItems = (pageId: string, strokeIds: string[], shapeIds: string[]) => {
+    if (!activeNote || (strokeIds.length === 0 && shapeIds.length === 0)) return;
+    pushUndo(pageId);
+    const stSet = new Set(strokeIds);
+    const shSet = new Set(shapeIds);
+    persistNote(
+      {
+        ...activeNote,
+        pages: activeNote.pages.map((p) =>
+          p.id === pageId
+            ? {
+                ...p,
+                strokes: p.strokes.filter((s) => !stSet.has(s.id)),
+                shapes: (p.shapes || []).filter((sh) => !shSet.has(sh.id)),
+              }
+            : p
+        ),
+        updatedAt: Date.now(),
+      },
+      true
+    );
+  };
+
+  const handleMoveItems = (
+    pageId: string,
+    strokeIds: string[],
+    shapeIds: string[],
+    dx: number,
+    dy: number
+  ) => {
+    if (!activeNote) return;
+    pushUndo(pageId);
+    const stSet = new Set(strokeIds);
+    const shSet = new Set(shapeIds);
+    persistNote(
+      {
+        ...activeNote,
+        pages: activeNote.pages.map((p) => {
+          if (p.id !== pageId) return p;
+          return {
+            ...p,
+            strokes: p.strokes.map((s) =>
+              stSet.has(s.id)
+                ? {
+                    ...s,
+                    points: s.points.map((pt) => ({ ...pt, x: pt.x + dx, y: pt.y + dy })),
+                  }
+                : s
+            ),
+            shapes: (p.shapes || []).map((sh) =>
+              shSet.has(sh.id)
+                ? { ...sh, x1: sh.x1 + dx, y1: sh.y1 + dy, x2: sh.x2 + dx, y2: sh.y2 + dy }
+                : sh
+            ),
+          };
+        }),
+        updatedAt: Date.now(),
+      },
+      true
+    );
+  };
+
+  const handleAddSticker = (emoji: string) => {
+    if (!activeNote) return;
+    const targetId = activePageId || activeNote.pages[0]?.id;
+    const sticker: NoteSticker = {
+      id: `stk-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
+      emoji,
+      x: 0.25 + Math.random() * 0.4,
+      y: 0.2 + Math.random() * 0.35,
     };
-    persistNote(updated, true);
+    persistNote(
+      {
+        ...activeNote,
+        pages: activeNote.pages.map((p) =>
+          p.id === targetId ? { ...p, stickers: [...(p.stickers || []), sticker] } : p
+        ),
+        updatedAt: Date.now(),
+      },
+      true
+    );
+    setOpenDropdown(null);
+    onToast(`Stamped ${emoji} — drag it anywhere on the page!`);
+  };
+
+  const handleUpdateSticker = (pageId: string, stickerId: string, x: number, y: number) => {
+    if (!activeNote) return;
+    persistNote(
+      {
+        ...activeNote,
+        pages: activeNote.pages.map((p) =>
+          p.id === pageId
+            ? {
+                ...p,
+                stickers: (p.stickers || []).map((st) =>
+                  st.id === stickerId ? { ...st, x, y } : st
+                ),
+              }
+            : p
+        ),
+        updatedAt: Date.now(),
+      },
+      true
+    );
+  };
+
+  const handleDeleteSticker = (pageId: string, stickerId: string) => {
+    if (!activeNote) return;
+    persistNote(
+      {
+        ...activeNote,
+        pages: activeNote.pages.map((p) =>
+          p.id === pageId
+            ? { ...p, stickers: (p.stickers || []).filter((st) => st.id !== stickerId) }
+            : p
+        ),
+        updatedAt: Date.now(),
+      },
+      true
+    );
+    onToast('Removed sticker');
   };
 
   const handleUndoInk = () => {
@@ -239,32 +454,131 @@ export const NotesView: React.FC<NotesViewProps> = ({ timetable, onToast }) => {
     }
     const last = undoStack[undoStack.length - 1];
     setUndoStack((prev) => prev.slice(0, -1));
-    const updated: StudyNote = {
-      ...activeNote,
-      pages: activeNote.pages.map((p) =>
-        p.id === last.pageId ? { ...p, strokes: last.prevStrokes } : p
-      ),
-      updatedAt: Date.now(),
-    };
-    persistNote(updated, true);
+    persistNote(
+      {
+        ...activeNote,
+        pages: activeNote.pages.map((p) =>
+          p.id === last.pageId
+            ? { ...p, strokes: last.prevStrokes, shapes: last.prevShapes }
+            : p
+        ),
+        updatedAt: Date.now(),
+      },
+      true
+    );
   };
 
   const handleClearActivePageInk = () => {
     if (!activeNote) return;
     const targetId = activePageId || activeNote.pages[0]?.id;
     const targetPage = activeNote.pages.find((p) => p.id === targetId);
-    if (!targetPage || targetPage.strokes.length === 0) {
-      onToast('No handwriting on this page');
+    if (!targetPage || (targetPage.strokes.length === 0 && (targetPage.shapes?.length || 0) === 0)) {
+      onToast('No ink or shapes on this page');
       return;
     }
-    setUndoStack((prev) => [...prev.slice(-29), { pageId: targetPage.id, prevStrokes: targetPage.strokes }]);
-    const updated: StudyNote = {
-      ...activeNote,
-      pages: activeNote.pages.map((p) => (p.id === targetId ? { ...p, strokes: [] } : p)),
-      updatedAt: Date.now(),
-    };
-    persistNote(updated, true);
-    onToast('Cleared handwriting on current page');
+    pushUndo(targetPage.id);
+    persistNote(
+      {
+        ...activeNote,
+        pages: activeNote.pages.map((p) =>
+          p.id === targetId ? { ...p, strokes: [], shapes: [] } : p
+        ),
+        updatedAt: Date.now(),
+      },
+      true
+    );
+    onToast('Cleared ink & shapes on current page');
+  };
+
+  // Voice Memo Recording
+  const handleToggleRecording = async () => {
+    setOpenDropdown(null);
+    if (isRecording) {
+      recorderRef.current?.stop();
+      setIsRecording(false);
+      if (recTimerRef.current) {
+        window.clearInterval(recTimerRef.current);
+        recTimerRef.current = null;
+      }
+      return;
+    }
+
+    if (!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === 'undefined') {
+      onToast('Voice recording is not supported on this device');
+      return;
+    }
+
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      const recorder = new MediaRecorder(stream);
+      recChunksRef.current = [];
+      recSecRef.current = 0;
+      setRecSec(0);
+
+      recorder.ondataavailable = (ev) => {
+        if (ev.data.size > 0) recChunksRef.current.push(ev.data);
+      };
+      recorder.onstop = () => {
+        stream.getTracks().forEach((t) => t.stop());
+        const blob = new Blob(recChunksRef.current, { type: recorder.mimeType || 'audio/webm' });
+        const reader = new FileReader();
+        reader.onloadend = () => {
+          if (typeof reader.result !== 'string' || !activeNote) return;
+          const memos = activeNote.memos || [];
+          const newMemo: NoteVoiceMemo = {
+            id: `memo-${Date.now()}`,
+            label: `Voice Memo #${memos.length + 1}`,
+            durationSec: Math.max(1, recSecRef.current),
+            dataUrl: reader.result,
+            createdAt: Date.now(),
+          };
+          persistNote({ ...activeNote, memos: [...memos, newMemo], updatedAt: Date.now() }, true);
+          onToast(`Saved ${newMemo.label} (${formatSec(newMemo.durationSec)}) 🎙️`);
+        };
+        reader.readAsDataURL(blob);
+      };
+
+      recorder.start();
+      recorderRef.current = recorder;
+      setIsRecording(true);
+      onToast('Recording voice memo… tap Stop when done');
+      recTimerRef.current = window.setInterval(() => {
+        recSecRef.current += 1;
+        setRecSec(recSecRef.current);
+      }, 1000);
+    } catch {
+      onToast('Microphone permission denied');
+    }
+  };
+
+  const handlePlayMemo = (memo: NoteVoiceMemo) => {
+    if (playingMemoId === memo.id) {
+      audioPlayerRef.current?.pause();
+      setPlayingMemoId(null);
+      return;
+    }
+    audioPlayerRef.current?.pause();
+    const audio = new Audio(memo.dataUrl);
+    audioPlayerRef.current = audio;
+    setPlayingMemoId(memo.id);
+    audio.onended = () => setPlayingMemoId(null);
+    audio.play().catch(() => {
+      setPlayingMemoId(null);
+      onToast('Could not play memo');
+    });
+  };
+
+  const handleDeleteMemo = (memoId: string) => {
+    if (!activeNote) return;
+    if (playingMemoId === memoId) {
+      audioPlayerRef.current?.pause();
+      setPlayingMemoId(null);
+    }
+    persistNote(
+      { ...activeNote, memos: (activeNote.memos || []).filter((m) => m.id !== memoId), updatedAt: Date.now() },
+      true
+    );
+    onToast('Deleted voice memo');
   };
 
   const handleFormatText = (cmd: string, value?: string) => {
@@ -273,7 +587,7 @@ export const NotesView: React.FC<NotesViewProps> = ({ timetable, onToast }) => {
     setOpenDropdown(null);
   };
 
-  const handleExport = () => {
+  const handleExportJson = () => {
     if (notes.length === 0) {
       onToast('No notes to back up yet!');
       return;
@@ -282,7 +596,7 @@ export const NotesView: React.FC<NotesViewProps> = ({ timetable, onToast }) => {
     onToast(`Exported ${notes.length} note${notes.length === 1 ? '' : 's'} to JSON backup ✓`);
   };
 
-  const handleImportFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
+  const handleImportJson = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     e.target.value = '';
     if (!file) return;
@@ -301,19 +615,24 @@ export const NotesView: React.FC<NotesViewProps> = ({ timetable, onToast }) => {
     pen: 'Pen',
     fountain: 'Fountain',
     highlighter: 'Highlight',
+    shape: shapeKind === 'line' ? 'Line' : shapeKind === 'rect' ? 'Rect' : 'Circle',
+    lasso: 'Lasso',
     eraser: 'Eraser',
   };
 
-  // === OPENED FULL A4 NOTE VIEW ===
+  // === OPENED FULL A4 NOTE / PDF VIEW ===
   if (activeNote) {
     return (
       <div className="fade-in">
-        {/* Clean Single-Row Categorized Dropdown Toolbar */}
+        {/* Clean Single-Row Category Dropdown Toolbar */}
         <div className="notes-toolbar" ref={toolbarRef}>
           <button
             type="button"
             className="dd-trigger"
             onClick={() => {
+              if (isRecording) void handleToggleRecording();
+              audioPlayerRef.current?.pause();
+              setPlayingMemoId(null);
               setOpenDropdown(null);
               setActiveNoteId(null);
             }}
@@ -331,12 +650,16 @@ export const NotesView: React.FC<NotesViewProps> = ({ timetable, onToast }) => {
               {toolMode === 'type' && <Type size={14} />}
               {(toolMode === 'pen' || toolMode === 'fountain') && <PenTool size={14} />}
               {toolMode === 'highlighter' && <Highlighter size={14} />}
+              {toolMode === 'shape' && shapeKind === 'line' && <Minus size={14} />}
+              {toolMode === 'shape' && shapeKind === 'rect' && <Square size={14} />}
+              {toolMode === 'shape' && shapeKind === 'circle' && <Circle size={14} />}
+              {toolMode === 'lasso' && <Lasso size={14} />}
               {toolMode === 'eraser' && <Eraser size={14} />}
               <span>{modeLabels[toolMode]}</span>
               <ChevronDown size={13} />
             </button>
             {openDropdown === 'mode' && (
-              <div className="dd-menu">
+              <div className="dd-menu" style={{ minWidth: 210 }}>
                 <button
                   className={`dd-item ${toolMode === 'type' ? 'selected' : ''}`}
                   onClick={() => { setToolMode('type'); setOpenDropdown(null); onToast('Type mode active'); }}
@@ -362,11 +685,49 @@ export const NotesView: React.FC<NotesViewProps> = ({ timetable, onToast }) => {
                   <Highlighter size={15} /> Highlighter
                 </button>
                 <button
+                  className={`dd-item ${toolMode === 'lasso' ? 'selected' : ''}`}
+                  onClick={() => { setToolMode('lasso'); setOpenDropdown(null); onToast('Lasso — draw box to select & move'); }}
+                >
+                  <Lasso size={15} /> Lasso (Move Ink)
+                </button>
+                <button
                   className={`dd-item ${toolMode === 'eraser' ? 'selected' : ''}`}
-                  onClick={() => { setToolMode('eraser'); setOpenDropdown(null); onToast('Eraser — tap strokes to erase'); }}
+                  onClick={() => { setToolMode('eraser'); setOpenDropdown(null); onToast('Eraser — tap ink or shapes'); }}
                 >
                   <Eraser size={15} /> Stroke Eraser
                 </button>
+                <div style={{ borderTop: '1px solid var(--border-soft)', marginTop: 4, paddingTop: 6 }}>
+                  <div className="muted" style={{ fontSize: '0.68rem', padding: '0 6px 4px' }}>Snap Shape</div>
+                  <div style={{ display: 'flex', gap: 5 }}>
+                    <button
+                      type="button"
+                      className={`btn-soft ${toolMode === 'shape' && shapeKind === 'line' ? 'sakura-active' : ''}`}
+                      style={{ flex: 1, padding: '6px 4px' }}
+                      onClick={() => { setShapeKind('line'); setToolMode('shape'); setOpenDropdown(null); onToast('Shape: Straight Line'); }}
+                      aria-label="Straight line shape"
+                    >
+                      <Minus size={15} />
+                    </button>
+                    <button
+                      type="button"
+                      className={`btn-soft ${toolMode === 'shape' && shapeKind === 'rect' ? 'sakura-active' : ''}`}
+                      style={{ flex: 1, padding: '6px 4px' }}
+                      onClick={() => { setShapeKind('rect'); setToolMode('shape'); setOpenDropdown(null); onToast('Shape: Rectangle'); }}
+                      aria-label="Rectangle shape"
+                    >
+                      <Square size={14} />
+                    </button>
+                    <button
+                      type="button"
+                      className={`btn-soft ${toolMode === 'shape' && shapeKind === 'circle' ? 'sakura-active' : ''}`}
+                      style={{ flex: 1, padding: '6px 4px' }}
+                      onClick={() => { setShapeKind('circle'); setToolMode('shape'); setOpenDropdown(null); onToast('Shape: Circle / Oval'); }}
+                      aria-label="Circle shape"
+                    >
+                      <Circle size={14} />
+                    </button>
+                  </div>
+                </div>
               </div>
             )}
           </div>
@@ -407,7 +768,9 @@ export const NotesView: React.FC<NotesViewProps> = ({ timetable, onToast }) => {
                         aria-label={`${c.label} ink`}
                         onClick={() => {
                           setInkColor(c.hex);
-                          if (toolMode === 'type' || toolMode === 'eraser') setToolMode('pen');
+                          if (toolMode === 'type' || toolMode === 'eraser' || toolMode === 'lasso') {
+                            setToolMode('pen');
+                          }
                         }}
                       />
                     ))}
@@ -502,37 +865,74 @@ export const NotesView: React.FC<NotesViewProps> = ({ timetable, onToast }) => {
             )}
           </div>
 
-          {/* 4. Page & Note Settings Dropdown */}
+          {/* 4. Stickers Dropdown */}
           <div className="dd-wrap">
             <button
               type="button"
               className="dd-trigger"
+              onClick={() => setOpenDropdown((v) => (v === 'stickers' ? null : 'stickers'))}
+            >
+              <Sparkles size={13} />
+              <span>Stickers</span>
+              <ChevronDown size={13} />
+            </button>
+            {openDropdown === 'stickers' && (
+              <div className="dd-menu" style={{ padding: 10, minWidth: 204 }}>
+                <div className="muted" style={{ fontSize: '0.68rem', marginBottom: 6, paddingLeft: 2 }}>
+                  Tap to stamp on active page
+                </div>
+                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: 6 }}>
+                  {STICKERS.map((emoji) => (
+                    <button
+                      key={emoji}
+                      type="button"
+                      className="btn-soft"
+                      style={{ padding: '7px 4px', fontSize: '1.15rem', borderRadius: 12 }}
+                      onClick={() => handleAddSticker(emoji)}
+                    >
+                      {emoji}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
+          </div>
+
+          {/* 5. Page, Voice Memo & Export PDF Dropdown */}
+          <div className="dd-wrap">
+            <button
+              type="button"
+              className={`dd-trigger ${isRecording ? 'active' : ''}`}
               onClick={() => setOpenDropdown((v) => (v === 'page' ? null : 'page'))}
             >
               <span>
-                Page: {activeNote.paper.charAt(0).toUpperCase() + activeNote.paper.slice(1)}
+                {isRecording ? `Rec ${formatSec(recSec)}` : 'Page'}
               </span>
               <ChevronDown size={13} />
             </button>
             {openDropdown === 'page' && (
-              <div className="dd-menu right" style={{ padding: 11, minWidth: 215, gap: 8 }}>
-                <div className="muted" style={{ fontSize: '0.7rem' }}>Paper Style</div>
-                <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 5 }}>
-                  {(['plain', 'lined', 'dotted', 'grid'] as PaperStyle[]).map((st) => (
-                    <button
-                      key={st}
-                      type="button"
-                      className={`btn-soft ${activeNote.paper === st ? 'sakura-active' : ''}`}
-                      style={{ padding: '6px 8px', fontSize: '0.73rem', textTransform: 'capitalize' }}
-                      onClick={() => {
-                        persistNote({ ...activeNote, paper: st, updatedAt: Date.now() }, true);
-                        setOpenDropdown(null);
-                      }}
-                    >
-                      {st}
-                    </button>
-                  ))}
-                </div>
+              <div className="dd-menu" style={{ padding: 11, minWidth: 218, gap: 8 }}>
+                {!activeNote.isPdf && (
+                  <>
+                    <div className="muted" style={{ fontSize: '0.7rem' }}>Paper Style</div>
+                    <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 5 }}>
+                      {(['plain', 'lined', 'dotted', 'grid'] as PaperStyle[]).map((st) => (
+                        <button
+                          key={st}
+                          type="button"
+                          className={`btn-soft ${activeNote.paper === st ? 'sakura-active' : ''}`}
+                          style={{ padding: '6px 8px', fontSize: '0.73rem', textTransform: 'capitalize' }}
+                          onClick={() => {
+                            persistNote({ ...activeNote, paper: st, updatedAt: Date.now() }, true);
+                            setOpenDropdown(null);
+                          }}
+                        >
+                          {st}
+                        </button>
+                      ))}
+                    </div>
+                  </>
+                )}
 
                 <div>
                   <div className="muted" style={{ fontSize: '0.7rem', marginBottom: 4 }}>Note Color</div>
@@ -588,6 +988,23 @@ export const NotesView: React.FC<NotesViewProps> = ({ timetable, onToast }) => {
 
                 <button
                   type="button"
+                  className="btn-soft sakura-active"
+                  style={{ padding: '7px 10px', fontSize: '0.76rem', width: '100%' }}
+                  onClick={() => void handleToggleRecording()}
+                >
+                  <Mic size={14} /> {isRecording ? `Stop Recording (${formatSec(recSec)})` : 'Record Voice Memo'}
+                </button>
+                <button
+                  type="button"
+                  className="btn-soft"
+                  style={{ padding: '7px 10px', fontSize: '0.76rem', width: '100%' }}
+                  disabled={exportingPdf}
+                  onClick={() => void handleExportPdf()}
+                >
+                  <Download size={14} /> {exportingPdf ? 'Exporting PDF…' : 'Export as PDF'}
+                </button>
+                <button
+                  type="button"
                   className="btn-primary"
                   style={{ padding: '8px 12px', fontSize: '0.78rem', width: '100%' }}
                   onClick={() => { handleAddPage(); setOpenDropdown(null); }}
@@ -598,6 +1015,55 @@ export const NotesView: React.FC<NotesViewProps> = ({ timetable, onToast }) => {
             )}
           </div>
         </div>
+
+        {/* Attached Voice Memos Strip */}
+        {(isRecording || (activeNote.memos && activeNote.memos.length > 0)) && (
+          <div style={{ display: 'flex', flexWrap: 'wrap', gap: 7, marginBottom: 10 }}>
+            {isRecording && (
+              <button
+                type="button"
+                className="btn-primary"
+                style={{ padding: '7px 12px', fontSize: '0.74rem' }}
+                onClick={() => void handleToggleRecording()}
+              >
+                <span className="live-dot" style={{ background: '#FFFFFF' }} /> Stop Recording ({formatSec(recSec)})
+              </button>
+            )}
+            {(activeNote.memos || []).map((memo) => (
+              <div
+                key={memo.id}
+                style={{
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: 6,
+                  padding: '5px 10px',
+                  borderRadius: 999,
+                  background: 'var(--lavender-soft)',
+                  border: '1.5px solid var(--lavender)',
+                  color: 'var(--lavender-deep)',
+                  fontSize: '0.73rem',
+                  fontWeight: 700,
+                }}
+              >
+                <button
+                  type="button"
+                  onClick={() => handlePlayMemo(memo)}
+                  style={{ border: 'none', background: 'transparent', color: 'inherit', cursor: 'pointer', display: 'inline-flex', alignItems: 'center', gap: 4, fontFamily: 'inherit', fontWeight: 700, padding: 0 }}
+                >
+                  <Play size={12} /> {playingMemoId === memo.id ? 'Pause' : memo.label} · {formatSec(memo.durationSec)}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handleDeleteMemo(memo.id)}
+                  aria-label="Delete voice memo"
+                  style={{ border: 'none', background: 'transparent', color: '#B03558', cursor: 'pointer', padding: 0, display: 'grid', placeItems: 'center' }}
+                >
+                  <Trash2 size={12} />
+                </button>
+              </div>
+            ))}
+          </div>
+        )}
 
         {/* Desk with Unlimited Stacked A4 Pages */}
         <div className="a4-desk">
@@ -621,7 +1087,7 @@ export const NotesView: React.FC<NotesViewProps> = ({ timetable, onToast }) => {
                   color: PASTEL_PALETTE[activeNote.color].text,
                 }}
               >
-                {activeNote.folder}
+                {activeNote.isPdf ? '📄 PDF' : activeNote.folder}
               </span>
               {activeNote.linkedSubject && (
                 <span className="badge lavender">🔗 {activeNote.linkedSubject}</span>
@@ -649,6 +1115,7 @@ export const NotesView: React.FC<NotesViewProps> = ({ timetable, onToast }) => {
               totalPages={activeNote.pages.length}
               paperStyle={activeNote.paper}
               toolMode={toolMode}
+              shapeKind={shapeKind}
               inkColor={inkColor}
               inkSize={inkSize}
               palmReject={palmReject}
@@ -664,8 +1131,13 @@ export const NotesView: React.FC<NotesViewProps> = ({ timetable, onToast }) => {
                 })
               }
               onAddStroke={(stroke) => handleAddStroke(page.id, stroke)}
-              onEraseStrokeIds={(ids) => handleEraseStrokeIds(page.id, ids)}
+              onAddShape={(shape) => handleAddShape(page.id, shape)}
+              onEraseItems={(sIds, shIds) => handleEraseItems(page.id, sIds, shIds)}
+              onMoveItems={(sIds, shIds, dx, dy) => handleMoveItems(page.id, sIds, shIds, dx, dy)}
+              onUpdateSticker={(id, x, y) => handleUpdateSticker(page.id, id, x, y)}
+              onDeleteSticker={(id) => handleDeleteSticker(page.id, id)}
               onDeletePage={() => handleDeletePage(page.id)}
+              onToast={onToast}
             />
           ))}
 
@@ -682,7 +1154,7 @@ export const NotesView: React.FC<NotesViewProps> = ({ timetable, onToast }) => {
     );
   }
 
-  // === NOTES LIBRARY VIEW ===
+  // === NOTES & PDF LIBRARY VIEW ===
   return (
     <div className="fade-in">
       <div className="card hero">
@@ -698,7 +1170,7 @@ export const NotesView: React.FC<NotesViewProps> = ({ timetable, onToast }) => {
               type="button"
               className="btn-soft"
               style={{ padding: '5px 10px', fontSize: '0.7rem' }}
-              onClick={handleExport}
+              onClick={handleExportJson}
               title="Export notes backup as JSON"
             >
               <Download size={12} /> Backup
@@ -717,7 +1189,14 @@ export const NotesView: React.FC<NotesViewProps> = ({ timetable, onToast }) => {
               type="file"
               accept=".json,application/json"
               style={{ display: 'none' }}
-              onChange={(e) => void handleImportFile(e)}
+              onChange={(e) => void handleImportJson(e)}
+            />
+            <input
+              ref={pdfInputRef}
+              type="file"
+              accept="application/pdf,.pdf"
+              style={{ display: 'none' }}
+              onChange={(e) => void handleImportPdf(e)}
             />
           </div>
         </div>
@@ -732,11 +1211,20 @@ export const NotesView: React.FC<NotesViewProps> = ({ timetable, onToast }) => {
             <input
               className="input"
               style={{ paddingLeft: 32 }}
-              placeholder="Search notes..."
+              placeholder="Search notes & PDFs..."
               value={search}
               onChange={(e) => setSearch(e.target.value)}
             />
           </div>
+          <button
+            type="button"
+            className="btn-soft active"
+            style={{ padding: '10px 13px', fontSize: '0.8rem' }}
+            disabled={importingPdf}
+            onClick={() => pdfInputRef.current?.click()}
+          >
+            <FileUp size={15} /> {importingPdf ? 'Importing…' : 'Import PDF'}
+          </button>
           <button
             type="button"
             className="btn-primary"
@@ -772,23 +1260,25 @@ export const NotesView: React.FC<NotesViewProps> = ({ timetable, onToast }) => {
           </div>
           <div style={{ marginBottom: 14 }}>
             {notes.length === 0
-              ? 'Create unlimited A4 notes with typing & stylus handwriting (stored right on your device).'
+              ? 'Create unlimited A4 notes with stylus ink, shapes, stickers, voice memos — or import a PDF to annotate offline!'
               : 'Try clearing the search bar or choosing a different folder.'}
           </div>
           {notes.length === 0 && (
-            <button
-              type="button"
-              className="btn-primary"
-              onClick={() => void handleCreateNote()}
-            >
-              <Plus size={16} /> Create First A4 Note
-            </button>
+            <div style={{ display: 'flex', gap: 8, justifyContent: 'center', flexWrap: 'wrap' }}>
+              <button type="button" className="btn-primary" onClick={() => void handleCreateNote()}>
+                <Plus size={16} /> Create First A4 Note
+              </button>
+              <button type="button" className="btn-soft active" onClick={() => pdfInputRef.current?.click()}>
+                <FileUp size={15} /> Import PDF
+              </button>
+            </div>
           )}
         </div>
       ) : (
         <div className="tablet-list-grid">
           {visibleNotes.map((note) => {
             const pal = PASTEL_PALETTE[note.color];
+            const memoCount = note.memos?.length || 0;
             return (
               <div
                 key={note.id}
@@ -811,7 +1301,7 @@ export const NotesView: React.FC<NotesViewProps> = ({ timetable, onToast }) => {
                       className="badge"
                       style={{ background: 'rgba(255,255,255,0.85)', color: pal.text, fontSize: '0.66rem' }}
                     >
-                      {note.folder}
+                      {note.isPdf ? '📄 PDF' : note.folder}
                     </span>
                     <div style={{ display: 'flex', gap: 4 }}>
                       <button
@@ -863,7 +1353,8 @@ export const NotesView: React.FC<NotesViewProps> = ({ timetable, onToast }) => {
                 </div>
                 <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', fontSize: '0.68rem', fontWeight: 700, color: pal.text, opacity: 0.85 }}>
                   <span>
-                    {note.paper.charAt(0).toUpperCase() + note.paper.slice(1)} · {note.pages.length}p
+                    {note.isPdf ? 'PDF' : note.paper.charAt(0).toUpperCase() + note.paper.slice(1)} · {note.pages.length}p
+                    {memoCount > 0 ? ` · 🎙${memoCount}` : ''}
                   </span>
                   <span>
                     {note.linkedSubject ? `🔗 ${note.linkedSubject}` : new Date(note.updatedAt).toLocaleDateString(undefined, { month: 'short', day: 'numeric' })}

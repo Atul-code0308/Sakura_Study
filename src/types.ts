@@ -1,7 +1,8 @@
 export type TabId = 'home' | 'focus' | 'tasks' | 'notes' | 'plan' | 'timetable' | 'settings';
 
 export type PaperStyle = 'plain' | 'lined' | 'dotted' | 'grid';
-export type NoteToolMode = 'type' | 'pen' | 'fountain' | 'highlighter' | 'eraser';
+export type NoteToolMode = 'type' | 'pen' | 'fountain' | 'highlighter' | 'shape' | 'lasso' | 'eraser';
+export type ShapeKind = 'line' | 'rect' | 'circle';
 
 /** A single captured stylus/mouse/touch point in normalized A4 coordinates (x/y in 0..1 of page width/height, p = pressure) */
 export interface InkPoint {
@@ -19,10 +20,43 @@ export interface InkStroke {
   points: InkPoint[];
 }
 
+/** Vector snapped shape (normalized 0..1 coordinates) */
+export interface NoteShape {
+  id: string;
+  kind: ShapeKind;
+  color: string;
+  size: number;
+  x1: number;
+  y1: number;
+  x2: number;
+  y2: number;
+}
+
+/** Draggable cute sticker (normalized 0..1 coordinates) */
+export interface NoteSticker {
+  id: string;
+  emoji: string;
+  x: number;
+  y: number;
+  scale?: number;
+}
+
+export interface NoteVoiceMemo {
+  id: string;
+  label: string;
+  durationSec: number;
+  dataUrl: string;
+  createdAt: number;
+}
+
 export interface NotePage {
   id: string;
   html: string;
   strokes: InkStroke[];
+  shapes?: NoteShape[];
+  stickers?: NoteSticker[];
+  /** Optional rendered PDF slide background image (data URL) */
+  bgImage?: string;
 }
 
 export interface StudyNote {
@@ -33,6 +67,8 @@ export interface StudyNote {
   paper: PaperStyle;
   pinned: boolean;
   linkedSubject?: string;
+  isPdf?: boolean;
+  memos?: NoteVoiceMemo[];
   pages: NotePage[];
   createdAt: number;
   updatedAt: number;
