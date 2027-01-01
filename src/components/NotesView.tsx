@@ -866,7 +866,7 @@ export const NotesView: React.FC<NotesViewProps> = ({ timetable, onToast }) => {
           </div>
 
           {/* 4. Stickers Dropdown */}
-          <div className="dd-wrap">
+          <div className="dd-wrap" style={{ position: 'static' }}>
             <button
               type="button"
               className="dd-trigger"
@@ -877,7 +877,7 @@ export const NotesView: React.FC<NotesViewProps> = ({ timetable, onToast }) => {
               <ChevronDown size={13} />
             </button>
             {openDropdown === 'stickers' && (
-              <div className="dd-menu" style={{ padding: 10, minWidth: 204 }}>
+              <div className="dd-menu right" style={{ padding: 10, minWidth: 204, maxWidth: 'calc(100% - 8px)' }}>
                 <div className="muted" style={{ fontSize: '0.68rem', marginBottom: 6, paddingLeft: 2 }}>
                   Tap to stamp on active page
                 </div>
@@ -899,7 +899,7 @@ export const NotesView: React.FC<NotesViewProps> = ({ timetable, onToast }) => {
           </div>
 
           {/* 5. Page, Voice Memo & Export PDF Dropdown */}
-          <div className="dd-wrap">
+          <div className="dd-wrap" style={{ position: 'static' }}>
             <button
               type="button"
               className={`dd-trigger ${isRecording ? 'active' : ''}`}
@@ -911,7 +911,7 @@ export const NotesView: React.FC<NotesViewProps> = ({ timetable, onToast }) => {
               <ChevronDown size={13} />
             </button>
             {openDropdown === 'page' && (
-              <div className="dd-menu" style={{ padding: 11, minWidth: 218, gap: 8 }}>
+              <div className="dd-menu right" style={{ padding: 11, minWidth: 218, maxWidth: 'calc(100% - 8px)', gap: 8 }}>
                 {!activeNote.isPdf && (
                   <>
                     <div className="muted" style={{ fontSize: '0.7rem' }}>Paper Style</div>

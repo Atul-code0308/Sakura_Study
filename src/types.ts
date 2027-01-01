@@ -78,6 +78,31 @@ export type ThemeId = 'sakura' | 'matcha' | 'lavender' | 'peach';
 
 export type AlertSoundId = 'sakura_chime' | 'cozy_alarm' | 'panda_bell' | 'system';
 
+export type AiModelId = 'gemini-3.5-flash-lite' | 'gemini-3.6-flash';
+
+export const AI_MODELS: Record<AiModelId, { label: string; desc: string; defaultDailyLimit: number }> = {
+  'gemini-3.5-flash-lite': {
+    label: 'Gemini 3.5 Flash-Lite',
+    desc: 'Fastest & highest free allowance',
+    defaultDailyLimit: 250,
+  },
+  'gemini-3.6-flash': {
+    label: 'Gemini 3.6 Flash',
+    desc: 'Smarter reasoning & vision',
+    defaultDailyLimit: 100,
+  },
+};
+
+export interface AiUsageStats {
+  date: string; // YYYY-MM-DD
+  requestsToday: number;
+  tokensToday: number;
+  minuteTimestamps: number[];
+  rateLimitedUntil: number | null;
+  lastOkAt: number | null;
+  lastError: string | null;
+}
+
 export interface AppSettings {
   nickname: string;
   theme: ThemeId;
@@ -89,6 +114,9 @@ export interface AppSettings {
   defaultFocusMin: number;
   defaultBreakMin: number;
   defaultLeadMinutes: number;
+  geminiApiKey: string;
+  aiModel: AiModelId;
+  aiDailyLimit: number;
 }
 
 export const DEFAULT_SETTINGS: AppSettings = {
@@ -102,6 +130,9 @@ export const DEFAULT_SETTINGS: AppSettings = {
   defaultFocusMin: 25,
   defaultBreakMin: 5,
   defaultLeadMinutes: 10,
+  geminiApiKey: '',
+  aiModel: 'gemini-3.5-flash-lite',
+  aiDailyLimit: 250,
 };
 
 export const THEME_META: Record<

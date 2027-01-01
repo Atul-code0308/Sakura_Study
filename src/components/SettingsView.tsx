@@ -10,24 +10,37 @@ import {
   Play,
   ShieldCheck,
   RotateCcw,
+  Eye,
+  EyeOff,
+  KeyRound,
+  ExternalLink,
+  Gauge,
 } from 'lucide-react';
 import {
+  AI_MODELS,
   ALERT_SOUNDS,
+  AiModelId,
+  AiUsageStats,
   AlertSoundId,
   AppSettings,
   THEME_META,
   ThemeId,
 } from '../types';
 import { studyAudio } from '../utils/audioEngine';
+import { getQuotaSummary, testGeminiKey } from '../utils/geminiAi';
 
 interface SettingsViewProps {
   settings: AppSettings;
+  aiUsage: AiUsageStats;
   notifEnabled: boolean;
   onUpdateSettings: (patch: Partial<AppSettings>) => void;
+  onAiUsageChange: (usage: AiUsageStats) => void;
+  onResetAiUsage: () => void;
   onEnableNotifications: () => void;
   onBackgroundTest: () => void;
   onClearCompletedTodos: () => void;
   onResetAllData: () => void;
+  onToast: (msg: string) => void;
 }
 
 const FOCUS_OPTIONS = [15, 20, 25, 30, 45, 50, 60];
@@ -36,14 +49,49 @@ const LEAD_OPTIONS = [0, 5, 10, 15, 30];
 
 export const SettingsView: React.FC<SettingsViewProps> = ({
   settings,
+  aiUsage,
   notifEnabled,
   onUpdateSettings,
+  onAiUsageChange,
+  onResetAiUsage,
   onEnableNotifications,
   onBackgroundTest,
   onClearCompletedTodos,
   onResetAllData,
+  onToast,
 }) => {
   const [confirmReset, setConfirmReset] = useState(false);
+  const [showKey, setShowKey] = useState(false);
+  const [testingKey, setTestingKey] = useState(false);
+  const [testResult, setTestResult] = useState<{ ok: boolean; text: string } | null>(null);
+
+  const quota = getQuotaSummary(aiUsage, settings.aiDailyLimit);
+  const barColor =
+    quota.pctRemaining <= 10
+      ? 'linear-gradient(90deg, #FF6B93, #E0486E)'
+      : quota.pctRemaining <= 30
+      ? 'linear-gradient(90deg, #FFC48C, #FF9F7A)'
+      : 'linear-gradient(90deg, #86DEC1, #A78BFA)';
+
+  const handleTestKey = async () => {
+    if (!settings.geminiApiKey.trim()) {
+      setTestResult({ ok: false, text: 'Paste a Gemini API key first.' });
+      return;
+    }
+    setTestingKey(true);
+    setTestResult(null);
+    try {
+      const res = await testGeminiKey(settings.geminiApiKey, settings.aiModel);
+      onAiUsageChange(res.usage);
+      setTestResult({ ok: true, text: `Connected! "${res.text}"` });
+      onToast('Gemini API key works! Mochi AI is ready 🐼✨');
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Key test failed';
+      setTestResult({ ok: false, text: msg });
+    } finally {
+      setTestingKey(false);
+    }
+  };
 
   const handlePickSound = (soundId: AlertSoundId) => {
     onUpdateSettings({ alertSound: soundId });
@@ -342,6 +390,190 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 {m === 0 ? 'At start' : `${m}m early`}
               </button>
             ))}
+          </div>
+        </div>
+      </div>
+
+      {/* AI Assistant (Optional Free Gemini Key + Remaining Limit Indicator) */}
+      <div className="card">
+        <div className="card-title-row" style={{ marginBottom: 8 }}>
+          <h3 className="card-title">
+            <KeyRound size={16} color="#E06184" /> Mochi AI (Gemini Key)
+          </h3>
+          <span className={`badge ${settings.geminiApiKey.trim() ? 'mint' : 'peach'}`}>
+            {settings.geminiApiKey.trim() ? 'Key Saved' : 'Optional'}
+          </span>
+        </div>
+
+        <div className="muted" style={{ fontSize: '0.72rem', marginBottom: 8 }}>
+          Saved <strong>only on this device</strong> — never shared or pushed to GitHub. Core offline features always work without a key!
+        </div>
+
+        <div style={{ display: 'flex', gap: 6, marginBottom: 8 }}>
+          <input
+            type={showKey ? 'text' : 'password'}
+            className="input"
+            placeholder="Paste your free Gemini API key..."
+            value={settings.geminiApiKey}
+            onChange={(e) => {
+              onUpdateSettings({ geminiApiKey: e.target.value.trim() });
+              setTestResult(null);
+            }}
+            autoComplete="off"
+            spellCheck={false}
+          />
+          <button
+            type="button"
+            className="icon-btn"
+            style={{ width: 40, height: 40, flexShrink: 0 }}
+            onClick={() => setShowKey((v) => !v)}
+            aria-label={showKey ? 'Hide API key' : 'Show API key'}
+          >
+            {showKey ? <EyeOff size={16} /> : <Eye size={16} />}
+          </button>
+        </div>
+
+        <div style={{ display: 'flex', gap: 7, flexWrap: 'wrap', marginBottom: 12 }}>
+          <button
+            type="button"
+            className="btn-primary"
+            style={{ flex: 1, padding: '8px 12px', fontSize: '0.76rem' }}
+            disabled={testingKey}
+            onClick={() => void handleTestKey()}
+          >
+            <Sparkles size={13} /> {testingKey ? 'Testing…' : 'Test Key'}
+          </button>
+          <a
+            href="https://aistudio.google.com/apikey"
+            target="_blank"
+            rel="noreferrer"
+            className="btn-soft"
+            style={{ flex: 1, padding: '8px 12px', fontSize: '0.76rem', textDecoration: 'none' }}
+          >
+            <ExternalLink size={13} /> Get Free Key
+          </a>
+        </div>
+
+        {testResult && (
+          <div
+            style={{
+              padding: '8px 11px',
+              borderRadius: 14,
+              fontSize: '0.74rem',
+              fontWeight: 700,
+              marginBottom: 12,
+              background: testResult.ok ? '#E0F5EE' : '#FFE5EC',
+              color: testResult.ok ? '#246B55' : '#8C3352',
+              border: `1px solid ${testResult.ok ? '#A8DEC9' : '#FFB3C6'}`,
+            }}
+          >
+            {testResult.text}
+          </div>
+        )}
+
+        <div style={{ marginBottom: 12 }}>
+          <div className="muted" style={{ fontSize: '0.72rem', marginBottom: 5 }}>AI Model</div>
+          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 7 }}>
+            {(Object.keys(AI_MODELS) as AiModelId[]).map((id) => {
+              const m = AI_MODELS[id];
+              const selected = settings.aiModel === id;
+              return (
+                <button
+                  key={id}
+                  type="button"
+                  className={`btn-soft ${selected ? 'sakura-active' : ''}`}
+                  style={{
+                    flexDirection: 'column',
+                    alignItems: 'flex-start',
+                    padding: '8px 10px',
+                    borderRadius: 14,
+                    textAlign: 'left',
+                    gap: 2,
+                  }}
+                  onClick={() =>
+                    onUpdateSettings({
+                      aiModel: id,
+                      aiDailyLimit: m.defaultDailyLimit,
+                    })
+                  }
+                >
+                  <span style={{ fontSize: '0.74rem' }}>{m.label}</span>
+                  <span style={{ fontSize: '0.64rem', opacity: 0.78, fontWeight: 600 }}>{m.desc}</span>
+                </button>
+              );
+            })}
+          </div>
+        </div>
+
+        {/* Remaining Limit Indicator */}
+        <div
+          style={{
+            padding: '11px 12px',
+            borderRadius: 16,
+            background: '#FFF8FB',
+            border: '1.5px solid var(--border-soft)',
+          }}
+        >
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 6, gap: 6 }}>
+            <span style={{ fontWeight: 700, fontSize: '0.78rem', display: 'flex', alignItems: 'center', gap: 5 }}>
+              <Gauge size={14} color="#7B5FC9" /> Daily Limit Left
+            </span>
+            <span className={`badge ${quota.remaining === 0 ? '' : quota.pctRemaining <= 30 ? 'peach' : 'mint'}`}>
+              {quota.isRateLimited
+                ? `Cooldown ${quota.cooldownSec}s`
+                : `${quota.remaining} / ${quota.limit} left (${quota.pctRemaining}%)`}
+            </span>
+          </div>
+
+          <div className="progress-track" style={{ height: 11, marginBottom: 8 }}>
+            <div
+              className="progress-fill"
+              style={{
+                width: `${quota.pctRemaining}%`,
+                background: barColor,
+              }}
+            />
+          </div>
+
+          <div style={{ display: 'flex', justifyContent: 'space-between', flexWrap: 'wrap', gap: 6, fontSize: '0.69rem' }} className="muted">
+            <span>Used today: <strong>{quota.used}</strong></span>
+            <span>Last min: <strong>{quota.rpmUsed} RPM</strong></span>
+            <span>Est. tokens: <strong>{quota.tokensToday.toLocaleString()}</strong></span>
+          </div>
+
+          <div style={{ display: 'flex', alignItems: 'center', gap: 7, marginTop: 9, flexWrap: 'wrap' }}>
+            <label className="muted" style={{ fontSize: '0.69rem' }}>Daily budget:</label>
+            <input
+              type="number"
+              min={1}
+              max={10000}
+              className="input"
+              style={{ width: 82, padding: '4px 8px', fontSize: '0.75rem', textAlign: 'center' }}
+              value={settings.aiDailyLimit}
+              onChange={(e) =>
+                onUpdateSettings({ aiDailyLimit: Math.max(1, Number(e.target.value) || 250) })
+              }
+            />
+            <button
+              type="button"
+              className="btn-soft"
+              style={{ padding: '4px 10px', fontSize: '0.69rem', marginLeft: 'auto' }}
+              onClick={onResetAiUsage}
+            >
+              Reset Counter
+            </button>
+          </div>
+
+          <div className="muted" style={{ fontSize: '0.65rem', marginTop: 7, lineHeight: 1.4 }}>
+            Google doesn’t expose live remaining quota in API headers, so this tracks your usage locally. Set the budget to match your{' '}
+            <a
+              href="https://aistudio.google.com/rate-limit"
+              target="_blank"
+              rel="noreferrer"
+              style={{ color: 'var(--sakura-deep)', fontWeight: 700 }}
+            >
+              AI Studio dashboard ↗
+            </a>.
           </div>
         </div>
       </div>

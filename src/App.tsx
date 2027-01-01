@@ -15,6 +15,7 @@ import {
 } from 'lucide-react';
 import {
   ActiveAlert,
+  AiUsageStats,
   AppSettings,
   DEFAULT_SETTINGS,
   DailyReminder,
@@ -55,8 +56,10 @@ import { TimetableView } from './components/TimetableView';
 import { HomeDashboard } from './components/HomeDashboard';
 import { NotesView } from './components/NotesView';
 import { SettingsView } from './components/SettingsView';
+import { FloatingAiAssistant } from './components/FloatingAiAssistant';
 import { MochiMascot } from './components/MochiMascot';
 import { clearAllNotes } from './utils/notesDb';
+import { loadAiUsage, resetAiUsage } from './utils/geminiAi';
 
 const MODE_SECONDS: Record<Exclude<FocusMode, 'custom'>, number> = {
   pomodoro: 25 * 60,
@@ -124,6 +127,7 @@ export function App() {
     ...DEFAULT_SETTINGS,
     ...loadStorage<Partial<AppSettings>>('sakura_settings', DEFAULT_SETTINGS),
   }));
+  const [aiUsage, setAiUsage] = useState<AiUsageStats>(() => loadAiUsage());
 
   const updateSettings = useCallback((patch: Partial<AppSettings>) => {
     setSettings((prev) => {
@@ -701,8 +705,14 @@ export function App() {
           {activeTab === 'settings' && (
             <SettingsView
               settings={settings}
+              aiUsage={aiUsage}
               notifEnabled={notifEnabled}
               onUpdateSettings={updateSettings}
+              onAiUsageChange={setAiUsage}
+              onResetAiUsage={() => {
+                setAiUsage(resetAiUsage());
+                showStatusToast('AI usage counter reset to 0');
+              }}
               onEnableNotifications={handleEnableNotifications}
               onBackgroundTest={handleBackgroundTest}
               onClearCompletedTodos={() => {
@@ -717,12 +727,27 @@ export function App() {
                 setGoals(INITIAL_GOALS);
                 setSessionsToday(0);
                 setSettings(DEFAULT_SETTINGS);
+                setAiUsage(resetAiUsage());
                 void clearAllNotes();
                 triggerAlert('🐼 App reset!', 'All data cleared and default settings restored.', 'daily');
               }}
+              onToast={showStatusToast}
             />
           )}
         </main>
+
+        {/* Compact Floating Panda AI Button & Popover */}
+        <FloatingAiAssistant
+          settings={settings}
+          aiUsage={aiUsage}
+          activeTab={activeTab}
+          todos={todos}
+          timetable={timetable}
+          onAiUsageChange={setAiUsage}
+          onOpenSettings={() => setActiveTab('settings')}
+          onApplyMusicMix={handleApplyPreset}
+          onToast={showStatusToast}
+        />
 
         {/* Auto-dismissing 3.5s Status Toast */}
         {statusToast && (
