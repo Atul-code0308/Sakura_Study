@@ -47,6 +47,13 @@ import {
   removeNote,
 } from '../utils/notesDb';
 import { exportNoteToPdf, importPdfAsNote } from '../utils/pdfTools';
+import {
+  isAndroidNativeRuntime,
+  NativeEraserPayload,
+  NativeInk,
+  NativeInkRectArgs,
+  NativeStrokePayload,
+} from '../utils/nativeInk';
 import { LassoTransform, NoteA4Page } from './NoteA4Page';
 
 interface NotesViewProps {
@@ -100,14 +107,29 @@ export const NotesView: React.FC<NotesViewProps> = ({ timetable, onToast }) => {
       return false;
     }
   });
+  const [nativeInkAvailable, setNativeInkAvailable] = useState(false);
+  const [nativeInkEnabled, setNativeInkEnabled] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem('sakura_native_ink') !== '0';
+    } catch {
+      return true;
+    }
+  });
+  const [aiPopoverOpen, setAiPopoverOpen] = useState(false);
   const [activePageId, setActivePageId] = useState<string | null>(null);
   const [undoStack, setUndoStack] = useState<UndoEntry[]>([]);
   const [zoom, setZoom] = useState(1);
   const zoomRef = useRef(1);
   const pinchRef = useRef<{ dist: number; startZoom: number } | null>(null);
   const viewportRef = useRef<HTMLDivElement | null>(null);
+  const activeNoteRef = useRef<StudyNote | null>(null);
+  const nativePageIdRef = useRef<string | null>(null);
+  const nativeRafRef = useRef<number | null>(null);
+  const updateStylusOnlyRef = useRef<(next: boolean) => void>(() => {});
+  const onToastRef = useRef(onToast);
 
   zoomRef.current = zoom;
+  onToastRef.current = onToast;
 
   const updateStylusOnly = (next: boolean) => {
     setPalmReject(next);
@@ -116,6 +138,22 @@ export const NotesView: React.FC<NotesViewProps> = ({ timetable, onToast }) => {
     } catch {
       // ignore storage errors
     }
+  };
+  updateStylusOnlyRef.current = updateStylusOnly;
+
+  const toggleNativeInk = () => {
+    const next = !nativeInkEnabled;
+    setNativeInkEnabled(next);
+    try {
+      localStorage.setItem('sakura_native_ink', next ? '1' : '0');
+    } catch {
+      // ignore storage errors
+    }
+    onToast(
+      next
+        ? '⚡ Native Jetpack Ink ON — ultra-low latency (~1-5ms)!'
+        : 'Web Canvas Ink ON — fallback mode'
+    );
   };
 
   // Voice memo recording & playback
@@ -174,6 +212,285 @@ export const NotesView: React.FC<NotesViewProps> = ({ timetable, onToast }) => {
     () => notes.find((n) => n.id === activeNoteId) || null,
     [notes, activeNoteId]
   );
+  activeNoteRef.current = activeNote;
+
+  // Probe Level 2 Native Android Ink plugin once on mount & listen for AI popover events
+  useEffect(() => {
+    const onAiToggle = (ev: Event) => {
+      const detail = (ev as CustomEvent<{ open: boolean }>).detail;
+      setAiPopoverOpen(Boolean(detail?.open));
+    };
+    window.addEventListener('sakura-ai-popover', onAiToggle);
+
+    if (isAndroidNativeRuntime()) {
+      NativeInk.isAvailable()
+        .then((res) => setNativeInkAvailable(Boolean(res?.available)))
+        .catch(() => setNativeInkAvailable(false));
+    }
+
+    return () => {
+      window.removeEventListener('sakura-ai-popover', onAiToggle);
+      if (isAndroidNativeRuntime()) {
+        void NativeInk.hide().catch(() => {});
+      }
+    };
+  }, []);
+
+  // Subscribe to finished native strokes, stylus detection, and side-button eraser events
+  useEffect(() => {
+    if (!nativeInkAvailable) return;
+    const handles: Array<{ remove: () => Promise<void> }> = [];
+
+    const commitStroke = (payload: NativeStrokePayload) => {
+      const current = activeNoteRef.current;
+      if (!current) {
+        void NativeInk.ackStroke({ strokeId: payload.id }).catch(() => {});
+        return;
+      }
+      const targetPage = current.pages.find((p) => p.id === payload.pageId);
+      if (!targetPage) {
+        void NativeInk.ackStroke({ strokeId: payload.id }).catch(() => {});
+        return;
+      }
+      const stroke: InkStroke = {
+        id: payload.id,
+        tool: payload.tool,
+        color: payload.color,
+        size: payload.size,
+        points: payload.points,
+      };
+      setUndoStack((prev) => [
+        ...prev.slice(-29),
+        { pageId: payload.pageId, prevStrokes: targetPage.strokes, prevShapes: targetPage.shapes || [] },
+      ]);
+      const updated: StudyNote = {
+        ...current,
+        pages: current.pages.map((p) =>
+          p.id === payload.pageId ? { ...p, strokes: [...p.strokes, stroke] } : p
+        ),
+        updatedAt: Date.now(),
+      };
+      activeNoteRef.current = updated;
+      setNotes((prev) =>
+        prev
+          .map((n) => (n.id === updated.id ? updated : n))
+          .sort((a, b) => (a.pinned !== b.pinned ? (a.pinned ? -1 : 1) : b.updatedAt - a.updatedAt))
+      );
+      void putNote(updated);
+
+      // Zero-blink wet -> dry handoff: wait 2 animation frames after React paints dry stroke
+      requestAnimationFrame(() => {
+        requestAnimationFrame(() => {
+          void NativeInk.ackStroke({ strokeId: payload.id }).catch(() => {});
+        });
+      });
+    };
+
+    const handleEraser = (payload: NativeEraserPayload) => {
+      if (payload.phase === 'end') return;
+      const current = activeNoteRef.current;
+      if (!current) return;
+      const page = current.pages.find((p) => p.id === payload.pageId);
+      if (!page) return;
+      const r2 = 0.032 * 0.032;
+      const hitStrokeIds = page.strokes
+        .filter((s) => s.points.some((pt) => {
+          const dx = pt.x - payload.x;
+          const dy = pt.y - payload.y;
+          return dx * dx + dy * dy <= r2;
+        }))
+        .map((s) => s.id);
+      const hitShapeIds = (page.shapes || [])
+        .filter((sh) =>
+          payload.x >= Math.min(sh.x1, sh.x2) - 0.032 &&
+          payload.x <= Math.max(sh.x1, sh.x2) + 0.032 &&
+          payload.y >= Math.min(sh.y1, sh.y2) - 0.032 &&
+          payload.y <= Math.max(sh.y1, sh.y2) + 0.032
+        )
+        .map((sh) => sh.id);
+      if (hitStrokeIds.length === 0 && hitShapeIds.length === 0) return;
+      const stSet = new Set(hitStrokeIds);
+      const shSet = new Set(hitShapeIds);
+      const updated: StudyNote = {
+        ...current,
+        pages: current.pages.map((p) =>
+          p.id === payload.pageId
+            ? {
+                ...p,
+                strokes: p.strokes.filter((s) => !stSet.has(s.id)),
+                shapes: (p.shapes || []).filter((sh) => !shSet.has(sh.id)),
+              }
+            : p
+        ),
+        updatedAt: Date.now(),
+      };
+      activeNoteRef.current = updated;
+      setNotes((prev) =>
+        prev.map((n) => (n.id === updated.id ? updated : n))
+      );
+      void putNote(updated);
+    };
+
+    void Promise.all([
+      NativeInk.addListener('strokeFinished', commitStroke),
+      NativeInk.addListener('eraserEvent', handleEraser),
+      NativeInk.addListener('stylusDetected', () => {
+        updateStylusOnlyRef.current(true);
+        onToastRef.current('⚡ Stylus detected! Native Stylus-Only active — fingers scroll & zoom.');
+      }),
+    ]).then((list) => {
+      list.forEach((h) => handles.push(h));
+    });
+
+    return () => {
+      handles.forEach((h) => void h.remove().catch(() => {}));
+    };
+  }, [nativeInkAvailable]);
+
+  // Synchronize native Jetpack Ink overlay geometry with the visible active A4 page
+  const isNativeDrawingTool =
+    toolMode === 'pen' || toolMode === 'fountain' || toolMode === 'highlighter';
+  const shouldUseNativeInk =
+    Boolean(activeNote) &&
+    nativeInkAvailable &&
+    nativeInkEnabled &&
+    isNativeDrawingTool &&
+    openDropdown === null &&
+    !aiPopoverOpen;
+
+  useEffect(() => {
+    if (!nativeInkAvailable) return;
+    if (!shouldUseNativeInk || !activeNote) {
+      nativePageIdRef.current = null;
+      void NativeInk.hide().catch(() => {});
+      return;
+    }
+
+    const computeRects = (): { pageId: string; rect: NativeInkRectArgs } | null => {
+      const candidates = Array.from(document.querySelectorAll<HTMLElement>('[data-a4-body]'));
+      if (candidates.length === 0) return null;
+
+      const contentEl = document.querySelector<HTMLElement>('.app-content');
+      const contentRect = contentEl
+        ? contentEl.getBoundingClientRect()
+        : { left: 0, top: 0, right: window.innerWidth, bottom: window.innerHeight };
+      const toolbarBottom = toolbarRef.current?.getBoundingClientRect().bottom ?? 0;
+      const vpRect = viewportRef.current?.getBoundingClientRect();
+
+      const minClipLeft = Math.max(contentRect.left, vpRect ? vpRect.left : 0);
+      const minClipTop = Math.max(contentRect.top, toolbarBottom, vpRect ? vpRect.top : 0);
+      const maxClipRight = Math.min(contentRect.right, vpRect ? vpRect.right : window.innerWidth);
+      const maxClipBottom = Math.min(contentRect.bottom, vpRect ? vpRect.bottom : window.innerHeight);
+
+      let best: { el: HTMLElement; pageId: string; visibleH: number; pageRect: DOMRect; clip: [number, number, number, number] } | null = null;
+      for (const el of candidates) {
+        const pid = el.dataset.a4Body || '';
+        const pr = el.getBoundingClientRect();
+        const cl = Math.max(minClipLeft, pr.left);
+        const ct = Math.max(minClipTop, pr.top);
+        const cr = Math.min(maxClipRight, pr.right);
+        const cb = Math.min(maxClipBottom, pr.bottom);
+        const vh = Math.max(0, cb - ct);
+        if (!best || vh > best.visibleH) {
+          best = { el, pageId: pid, visibleH: vh, pageRect: pr, clip: [cl, ct, Math.max(0, cr - cl), vh] };
+        }
+      }
+      if (!best || best.clip[2] < 8 || best.clip[3] < 8) return null;
+
+      return {
+        pageId: best.pageId,
+        rect: {
+          pageLeft: best.pageRect.left,
+          pageTop: best.pageRect.top,
+          pageWidth: best.pageRect.width,
+          pageHeight: best.pageRect.height,
+          viewportWidth: window.innerWidth,
+          viewportHeight: window.innerHeight,
+          clipLeft: best.clip[0],
+          clipTop: best.clip[1],
+          clipWidth: best.clip[2],
+          clipHeight: best.clip[3],
+          visible: true,
+        },
+      };
+    };
+
+    const displayColor =
+      toolMode === 'highlighter' && inkColor === '#4A3540'
+        ? '#FFE57F'
+        : activeNote.darkPaper && inkColor === '#4A3540'
+        ? '#F9EEF2'
+        : inkColor;
+
+    const pushConfigure = () => {
+      const info = computeRects();
+      if (!info) {
+        void NativeInk.hide().catch(() => {});
+        return;
+      }
+      nativePageIdRef.current = info.pageId;
+      void NativeInk.configure({
+        enabled: true,
+        pageId: info.pageId,
+        tool: toolMode as 'pen' | 'fountain' | 'highlighter',
+        color: inkColor,
+        displayColor,
+        size: inkSize,
+        stylusOnly: palmReject,
+        ...info.rect,
+      }).catch(() => {});
+    };
+
+    const pushRectUpdate = () => {
+      if (nativeRafRef.current !== null) return;
+      nativeRafRef.current = requestAnimationFrame(() => {
+        nativeRafRef.current = null;
+        const info = computeRects();
+        if (!info) {
+          void NativeInk.updateRect({
+            pageLeft: 0, pageTop: 0, pageWidth: 1, pageHeight: 1,
+            viewportWidth: window.innerWidth, viewportHeight: window.innerHeight,
+            clipLeft: 0, clipTop: 0, clipWidth: 0, clipHeight: 0, visible: false,
+          }).catch(() => {});
+          return;
+        }
+        if (nativePageIdRef.current !== info.pageId) {
+          pushConfigure();
+        } else {
+          void NativeInk.updateRect(info.rect).catch(() => {});
+        }
+      });
+    };
+
+    pushConfigure();
+
+    const contentEl = document.querySelector<HTMLElement>('.app-content');
+    const vpEl = viewportRef.current;
+    contentEl?.addEventListener('scroll', pushRectUpdate, { passive: true });
+    vpEl?.addEventListener('scroll', pushRectUpdate, { passive: true });
+    window.addEventListener('resize', pushRectUpdate, { passive: true });
+
+    return () => {
+      contentEl?.removeEventListener('scroll', pushRectUpdate);
+      vpEl?.removeEventListener('scroll', pushRectUpdate);
+      window.removeEventListener('resize', pushRectUpdate);
+      if (nativeRafRef.current !== null) {
+        cancelAnimationFrame(nativeRafRef.current);
+        nativeRafRef.current = null;
+      }
+    };
+  }, [
+    nativeInkAvailable,
+    shouldUseNativeInk,
+    activeNote?.id,
+    activeNote?.darkPaper,
+    activeNote?.pages.length,
+    toolMode,
+    inkColor,
+    inkSize,
+    palmReject,
+    zoom,
+  ]);
 
   const folders = useMemo(() => {
     const set = new Set<string>(['All', ...DEFAULT_FOLDERS]);
@@ -1208,6 +1525,17 @@ export const NotesView: React.FC<NotesViewProps> = ({ timetable, onToast }) => {
               >
                 {palmReject ? '✍️ Stylus Only' : '✋ Touch + Pen'}
               </button>
+              {nativeInkAvailable && (
+                <button
+                  type="button"
+                  className={`btn-soft ${nativeInkEnabled ? 'active' : ''}`}
+                  style={{ padding: '4px 9px', fontSize: '0.67rem' }}
+                  onClick={toggleNativeInk}
+                  title="Toggle Level 2 Native Android Jetpack Ink engine"
+                >
+                  {nativeInkEnabled ? '⚡ Native Ink' : 'Web Ink'}
+                </button>
+              )}
             </div>
             <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
               <div

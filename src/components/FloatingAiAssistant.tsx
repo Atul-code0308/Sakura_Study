@@ -1,4 +1,4 @@
-import React, { useRef, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { ImagePlus, Send, Settings, X } from 'lucide-react';
 import { AiUsageStats, AppSettings, SoundLayers, TimetableBlock, TodoItem } from '../types';
 import { askGemini, fileToBase64, getQuotaSummary } from '../utils/geminiAi';
@@ -35,6 +35,10 @@ export const FloatingAiAssistant: React.FC<FloatingAiAssistantProps> = ({
   onToast,
 }) => {
   const [open, setOpen] = useState(false);
+
+  useEffect(() => {
+    window.dispatchEvent(new CustomEvent('sakura-ai-popover', { detail: { open } }));
+  }, [open]);
   const [input, setInput] = useState('');
   const [loading, setLoading] = useState(false);
   const [messages, setMessages] = useState<ChatMessage[]>([

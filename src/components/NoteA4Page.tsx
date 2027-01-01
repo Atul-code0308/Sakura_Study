@@ -780,7 +780,12 @@ export const NoteA4Page: React.FC<NoteA4PageProps> = ({
         </div>
       </div>
 
-      <div className="a4-body-wrap" ref={wrapRef} onClick={() => setActiveStickerId(null)}>
+      <div
+        className="a4-body-wrap"
+        data-a4-body={page.id}
+        ref={wrapRef}
+        onClick={() => setActiveStickerId(null)}
+      >
         {page.bgImage && (
           <img
             src={page.bgImage}
