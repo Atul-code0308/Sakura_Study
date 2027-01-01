@@ -3,6 +3,7 @@ import {
   Home,
   Timer,
   CheckSquare,
+  BookOpen,
   CalendarHeart,
   CalendarDays,
   Settings,
@@ -52,8 +53,10 @@ import { TasksView } from './components/TasksView';
 import { PlannerView } from './components/PlannerView';
 import { TimetableView } from './components/TimetableView';
 import { HomeDashboard } from './components/HomeDashboard';
+import { NotesView } from './components/NotesView';
 import { SettingsView } from './components/SettingsView';
 import { MochiMascot } from './components/MochiMascot';
+import { clearAllNotes } from './utils/notesDb';
 
 const MODE_SECONDS: Record<Exclude<FocusMode, 'custom'>, number> = {
   pomodoro: 25 * 60,
@@ -69,8 +72,25 @@ export function App() {
     () => typeof Notification !== 'undefined' && Notification.permission === 'granted'
   );
   const [activeAlert, setActiveAlert] = useState<ActiveAlert | null>(null);
+  const [statusToast, setStatusToast] = useState<string | null>(null);
+  const toastTimerRef = useRef<number | null>(null);
   const firedKeysRef = useRef<Set<string>>(new Set());
   const contentRef = useRef<HTMLElement | null>(null);
+
+  const showStatusToast = useCallback((msg: string, durationMs = 3500) => {
+    setStatusToast(msg);
+    if (toastTimerRef.current) window.clearTimeout(toastTimerRef.current);
+    toastTimerRef.current = window.setTimeout(() => {
+      setStatusToast(null);
+      toastTimerRef.current = null;
+    }, durationMs);
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      if (toastTimerRef.current) window.clearTimeout(toastTimerRef.current);
+    };
+  }, []);
 
   useEffect(() => {
     contentRef.current?.scrollTo({ top: 0 });
@@ -518,11 +538,23 @@ export function App() {
               onClick={handleEnableNotifications}
               title={notifEnabled ? 'Notifications enabled' : 'Enable reminder alerts'}
               style={{
-                background: notifEnabled ? '#FFE5EC' : '#FFFFFF',
-                color: notifEnabled ? '#E06184' : '#7F6372',
+                background: notifEnabled ? 'var(--sakura-pale)' : '#FFFFFF',
+                color: notifEnabled ? 'var(--sakura-deep)' : 'var(--cocoa-muted)',
               }}
             >
               {notifEnabled ? <Bell size={16} /> : <BellOff size={16} />}
+            </button>
+            <button
+              className="icon-btn"
+              onClick={() => setActiveTab('settings')}
+              title="Settings"
+              aria-label="Open settings"
+              style={{
+                background: activeTab === 'settings' ? 'var(--sakura-pale)' : '#FFFFFF',
+                color: activeTab === 'settings' ? 'var(--sakura-deep)' : 'var(--cocoa-muted)',
+              }}
+            >
+              <Settings size={16} />
             </button>
           </div>
         </header>
@@ -662,6 +694,10 @@ export function App() {
             />
           )}
 
+          {activeTab === 'notes' && (
+            <NotesView timetable={timetable} onToast={showStatusToast} />
+          )}
+
           {activeTab === 'settings' && (
             <SettingsView
               settings={settings}
@@ -681,13 +717,21 @@ export function App() {
                 setGoals(INITIAL_GOALS);
                 setSessionsToday(0);
                 setSettings(DEFAULT_SETTINGS);
+                void clearAllNotes();
                 triggerAlert('🐼 App reset!', 'All data cleared and default settings restored.', 'daily');
               }}
             />
           )}
         </main>
 
-        {/* Bottom Android-style Navigation Bar */}
+        {/* Auto-dismissing 3.5s Status Toast */}
+        {statusToast && (
+          <div className="status-toast" role="status" onClick={() => setStatusToast(null)}>
+            <span>{statusToast}</span>
+          </div>
+        )}
+
+        {/* Bottom Android-style Navigation Bar (turns into left rail on landscape/tablets!) */}
         <div className="bottom-nav-wrap">
           <nav className="bottom-nav" aria-label="Main navigation">
             <button
@@ -712,6 +756,13 @@ export function App() {
               <span>Tasks</span>
             </button>
             <button
+              className={`nav-item ${activeTab === 'notes' ? 'active' : ''}`}
+              onClick={() => setActiveTab('notes')}
+            >
+              <BookOpen size={19} strokeWidth={activeTab === 'notes' ? 2.5 : 2} />
+              <span>Notes</span>
+            </button>
+            <button
               className={`nav-item ${activeTab === 'plan' ? 'active' : ''}`}
               onClick={() => setActiveTab('plan')}
             >
@@ -724,13 +775,6 @@ export function App() {
             >
               <CalendarDays size={19} strokeWidth={activeTab === 'timetable' ? 2.5 : 2} />
               <span>Time</span>
-            </button>
-            <button
-              className={`nav-item ${activeTab === 'settings' ? 'active' : ''}`}
-              onClick={() => setActiveTab('settings')}
-            >
-              <Settings size={19} strokeWidth={activeTab === 'settings' ? 2.5 : 2} />
-              <span>Settings</span>
             </button>
           </nav>
         </div>

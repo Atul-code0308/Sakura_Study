@@ -1,5 +1,5 @@
 import React from 'react';
-import { Play, Pause, Timer, Music, CheckSquare, BellRing, CalendarDays, Watch, Sparkles } from 'lucide-react';
+import { Play, Pause, Timer, Music, CheckSquare, BellRing, CalendarDays, Watch, BookOpen, Sparkles } from 'lucide-react';
 import { DailyReminder, PASTEL_PALETTE, TabId, TimetableBlock, TodoItem } from '../types';
 import { formatDurationShort, formatTime12h, getMinutesUntilOccurrence, subtractMinutes } from '../utils/notifications';
 import { MochiMascot } from './MochiMascot';
@@ -282,16 +282,20 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
         <div style={{ fontSize: '0.74rem', fontWeight: 700, color: '#7F6372', marginBottom: 8, display: 'flex', alignItems: 'center', gap: 5 }}>
           <Sparkles size={13} color="#E06184" /> Quick Shortcuts
         </div>
-        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: 7 }}>
-          <button className="btn-soft" style={{ flexDirection: 'column', padding: '10px 6px', borderRadius: 16, fontSize: '0.7rem' }} onClick={() => onNavigate('focus', 'stopwatch')}>
+        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: 7 }}>
+          <button className="btn-soft" style={{ flexDirection: 'column', padding: '10px 4px', borderRadius: 16, fontSize: '0.68rem' }} onClick={() => onNavigate('notes')}>
+            <BookOpen size={16} color="#E06184" />
+            <span>Notes</span>
+          </button>
+          <button className="btn-soft" style={{ flexDirection: 'column', padding: '10px 4px', borderRadius: 16, fontSize: '0.68rem' }} onClick={() => onNavigate('focus', 'stopwatch')}>
             <Watch size={16} color="#7B5FC9" />
             <span>Stopwatch</span>
           </button>
-          <button className="btn-soft" style={{ flexDirection: 'column', padding: '10px 6px', borderRadius: 16, fontSize: '0.7rem' }} onClick={() => onNavigate('tasks')}>
+          <button className="btn-soft" style={{ flexDirection: 'column', padding: '10px 4px', borderRadius: 16, fontSize: '0.68rem' }} onClick={() => onNavigate('tasks')}>
             <BellRing size={16} color="#E06184" />
-            <span>{activeDailyCount} Reminders</span>
+            <span>{activeDailyCount} Alerts</span>
           </button>
-          <button className="btn-soft" style={{ flexDirection: 'column', padding: '10px 6px', borderRadius: 16, fontSize: '0.7rem' }} onClick={() => onNavigate('plan')}>
+          <button className="btn-soft" style={{ flexDirection: 'column', padding: '10px 4px', borderRadius: 16, fontSize: '0.68rem' }} onClick={() => onNavigate('plan')}>
             <CalendarDays size={16} color="#2D8A6B" />
             <span>Planner</span>
           </button>

@@ -1,4 +1,42 @@
-export type TabId = 'home' | 'focus' | 'tasks' | 'plan' | 'timetable' | 'settings';
+export type TabId = 'home' | 'focus' | 'tasks' | 'notes' | 'plan' | 'timetable' | 'settings';
+
+export type PaperStyle = 'plain' | 'lined' | 'dotted' | 'grid';
+export type NoteToolMode = 'type' | 'pen' | 'fountain' | 'highlighter' | 'eraser';
+
+/** A single captured stylus/mouse/touch point in normalized A4 coordinates (x/y in 0..1 of page width/height, p = pressure) */
+export interface InkPoint {
+  x: number;
+  y: number;
+  p: number;
+}
+
+/** Vector stroke stored directly in IndexedDB so ink stays razor-sharp at any zoom or rotation! */
+export interface InkStroke {
+  id: string;
+  tool: 'pen' | 'fountain' | 'highlighter';
+  color: string;
+  size: number;
+  points: InkPoint[];
+}
+
+export interface NotePage {
+  id: string;
+  html: string;
+  strokes: InkStroke[];
+}
+
+export interface StudyNote {
+  id: string;
+  title: string;
+  folder: string;
+  color: PastelColor;
+  paper: PaperStyle;
+  pinned: boolean;
+  linkedSubject?: string;
+  pages: NotePage[];
+  createdAt: number;
+  updatedAt: number;
+}
 
 export type ThemeId = 'sakura' | 'matcha' | 'lavender' | 'peach';
 
