@@ -125,7 +125,14 @@ const NotesViewComponent: React.FC<NotesViewProps> = ({ timetable, onToast }) =>
   const [stageSize, setStageSize] = useState<{ w: number; h: number }>({ w: 0, h: 0 });
   const zoomRef = useRef(1);
   const liveZoomRef = useRef(1);
-  const pinchRef = useRef<{ dist: number; startZoom: number } | null>(null);
+  const pinchRef = useRef<{
+    dist: number;
+    startZoom: number;
+    contentX: number;
+    contentY: number;
+    curMidX: number;
+    curMidY: number;
+  } | null>(null);
   const pinchRafRef = useRef<number | null>(null);
   const viewportRef = useRef<HTMLDivElement | null>(null);
   const spacerRef = useRef<HTMLDivElement | null>(null);
@@ -901,62 +908,140 @@ const NotesViewComponent: React.FC<NotesViewProps> = ({ timetable, onToast }) =>
     return () => ro.disconnect();
   }, [activeNoteId, activeNote?.pages.length]);
 
-  // Two-finger GPU pinch-zoom: mutates DOM transform directly inside rAF (zero React re-renders
-  // during the pinch!) and commits final zoom to state on touchend.
+  // Helper to apply zoom while keeping a screen focal point (clientX, clientY) locked
+  // directly over the exact same page coordinate (contentX, contentY).
+  const applyZoomAtPoint = useCallback(
+    (z: number, contentX: number, contentY: number, targetClientX: number, targetClientY: number) => {
+      const stage = stageRef.current;
+      const spacer = spacerRef.current;
+      const vp = viewportRef.current;
+      const scrollEl = document.querySelector<HTMLElement>('.note-fs-scroll');
+      const nat = naturalSizeRef.current;
+
+      if (stage) {
+        stage.style.width = z !== 1 && nat.w > 0 ? `${nat.w}px` : '100%';
+        stage.style.transformOrigin = 'top left';
+        stage.style.transform = z !== 1 ? `scale(${z})` : 'none';
+      }
+      if (spacer && nat.w > 0 && nat.h > 0) {
+        spacer.style.width = z !== 1 ? `${Math.round(nat.w * z)}px` : '100%';
+        spacer.style.height = z !== 1 ? `${Math.round(nat.h * z)}px` : 'auto';
+      }
+
+      if (stage && vp && scrollEl) {
+        const rect = stage.getBoundingClientRect();
+        const landedX = rect.left + contentX * z;
+        const landedY = rect.top + contentY * z;
+        vp.scrollLeft += landedX - targetClientX;
+        scrollEl.scrollTop += landedY - targetClientY;
+      }
+    },
+    []
+  );
+
+  // Zoom button helper: anchors at the center of the visible screen so tapping +/- stays on the same spot!
+  const setZoomCentered = useCallback(
+    (nextZoom: number) => {
+      const clamped = Math.max(0.75, Math.min(2.5, Math.round(nextZoom * 20) / 20));
+      const stage = stageRef.current;
+      const vp = viewportRef.current;
+      const scrollEl = document.querySelector<HTMLElement>('.note-fs-scroll');
+      if (!stage || !vp || !scrollEl) {
+        setZoom(clamped);
+        return;
+      }
+      const vpRect = vp.getBoundingClientRect();
+      const sRect = scrollEl.getBoundingClientRect();
+      const midX = vpRect.left + vpRect.width / 2;
+      const midY = sRect.top + sRect.height / 2;
+      const stRect = stage.getBoundingClientRect();
+      const curZ = zoomRef.current;
+      const contentX = (midX - stRect.left) / Math.max(0.01, curZ);
+      const contentY = (midY - stRect.top) / Math.max(0.01, curZ);
+
+      applyZoomAtPoint(clamped, contentX, contentY, midX, midY);
+      liveZoomRef.current = clamped;
+      setZoom(clamped);
+    },
+    [applyZoomAtPoint]
+  );
+
+  // Two-finger focal-point GPU pinch-zoom (plus simultaneous 2-finger pan):
+  // locks the exact page point between your two fingers inside rAF with zero React re-renders!
   useEffect(() => {
     const el = viewportRef.current;
     if (!el) return;
 
-    const applyLiveZoom = (z: number) => {
-      const stage = stageRef.current;
-      const spacer = spacerRef.current;
-      const nat = naturalSizeRef.current;
-      if (stage) {
-        stage.style.width = z !== 1 && nat.w > 0 ? `${nat.w}px` : '100%';
-        stage.style.transformOrigin = z > 1 ? 'top left' : 'top center';
-        stage.style.transform = z !== 1 ? `scale(${z})` : 'none';
-      }
-      if (spacer && nat.w > 0 && nat.h > 0) {
-        spacer.style.width = z > 1 ? `${Math.round(nat.w * z)}px` : '100%';
-        spacer.style.height = z !== 1 ? `${Math.round(nat.h * z)}px` : 'auto';
-      }
-    };
-
     const onTouchStart = (e: TouchEvent) => {
       if (e.touches.length === 2) {
-        const dx = e.touches[0].clientX - e.touches[1].clientX;
-        const dy = e.touches[0].clientY - e.touches[1].clientY;
-        pinchRef.current = { dist: Math.hypot(dx, dy), startZoom: zoomRef.current };
-        liveZoomRef.current = zoomRef.current;
+        const stage = stageRef.current;
+        if (!stage) return;
+        const t0 = e.touches[0];
+        const t1 = e.touches[1];
+        const dx = t0.clientX - t1.clientX;
+        const dy = t0.clientY - t1.clientY;
+        const midX = (t0.clientX + t1.clientX) / 2;
+        const midY = (t0.clientY + t1.clientY) / 2;
+        const stRect = stage.getBoundingClientRect();
+        const startZ = zoomRef.current;
+        pinchRef.current = {
+          dist: Math.hypot(dx, dy),
+          startZoom: startZ,
+          contentX: (midX - stRect.left) / Math.max(0.01, startZ),
+          contentY: (midY - stRect.top) / Math.max(0.01, startZ),
+          curMidX: midX,
+          curMidY: midY,
+        };
+        liveZoomRef.current = startZ;
       }
     };
 
     const onTouchMove = (e: TouchEvent) => {
-      if (e.touches.length === 2 && pinchRef.current && pinchRef.current.dist > 10) {
+      const p = pinchRef.current;
+      if (e.touches.length === 2 && p && p.dist > 10) {
         e.preventDefault();
-        const dx = e.touches[0].clientX - e.touches[1].clientX;
-        const dy = e.touches[0].clientY - e.touches[1].clientY;
-        const ratio = Math.hypot(dx, dy) / pinchRef.current.dist;
-        const next = Math.max(0.75, Math.min(2.5, pinchRef.current.startZoom * ratio));
-        liveZoomRef.current = next;
+        const t0 = e.touches[0];
+        const t1 = e.touches[1];
+        const dx = t0.clientX - t1.clientX;
+        const dy = t0.clientY - t1.clientY;
+        const ratio = Math.hypot(dx, dy) / p.dist;
+        p.curMidX = (t0.clientX + t1.clientX) / 2;
+        p.curMidY = (t0.clientY + t1.clientY) / 2;
+        liveZoomRef.current = Math.max(0.75, Math.min(2.5, p.startZoom * ratio));
+
         if (pinchRafRef.current === null) {
           pinchRafRef.current = requestAnimationFrame(() => {
             pinchRafRef.current = null;
-            applyLiveZoom(liveZoomRef.current);
+            const active = pinchRef.current;
+            if (!active) return;
+            applyZoomAtPoint(
+              liveZoomRef.current,
+              active.contentX,
+              active.contentY,
+              active.curMidX,
+              active.curMidY
+            );
           });
         }
       }
     };
 
     const onTouchEnd = (e: TouchEvent) => {
-      if (pinchRef.current && e.touches.length < 2) {
+      const active = pinchRef.current;
+      if (active && e.touches.length < 2) {
         if (pinchRafRef.current !== null) {
           cancelAnimationFrame(pinchRafRef.current);
           pinchRafRef.current = null;
         }
         const finalZoom = Math.round(liveZoomRef.current * 20) / 20;
+        applyZoomAtPoint(
+          finalZoom,
+          active.contentX,
+          active.contentY,
+          active.curMidX,
+          active.curMidY
+        );
         pinchRef.current = null;
-        applyLiveZoom(finalZoom);
         setZoom(finalZoom);
       }
     };
@@ -975,7 +1060,7 @@ const NotesViewComponent: React.FC<NotesViewProps> = ({ timetable, onToast }) =>
         pinchRafRef.current = null;
       }
     };
-  }, [activeNoteId]);
+  }, [activeNoteId, applyZoomAtPoint]);
 
   const handleAddSticker = (emoji: string) => {
     if (!activeNote) return;
@@ -1282,7 +1367,7 @@ const NotesViewComponent: React.FC<NotesViewProps> = ({ timetable, onToast }) =>
               ref={spacerRef}
               className="a4-zoom-spacer"
               style={{
-                width: zoom > 1 && stageSize.w > 0 ? `${Math.round(stageSize.w * zoom)}px` : '100%',
+                width: zoom !== 1 && stageSize.w > 0 ? `${Math.round(stageSize.w * zoom)}px` : '100%',
                 height: zoom !== 1 && stageSize.h > 0 ? `${Math.round(stageSize.h * zoom)}px` : 'auto',
               }}
             >
@@ -1292,7 +1377,7 @@ const NotesViewComponent: React.FC<NotesViewProps> = ({ timetable, onToast }) =>
                 style={{
                   width: zoom !== 1 && stageSize.w > 0 ? `${stageSize.w}px` : '100%',
                   transform: zoom !== 1 ? `scale(${zoom})` : 'none',
-                  transformOrigin: zoom > 1 ? 'top left' : 'top center',
+                  transformOrigin: 'top left',
                 }}
               >
                 {activeNote.pages.map((page, idx) => (
@@ -1373,7 +1458,7 @@ const NotesViewComponent: React.FC<NotesViewProps> = ({ timetable, onToast }) =>
         <div className="note-fs-zoom" aria-label="Page zoom controls">
           <button
             type="button"
-            onClick={() => setZoom((z) => Math.max(0.75, Math.round((z - 0.25) * 100) / 100))}
+            onClick={() => setZoomCentered(zoom - 0.25)}
             aria-label="Zoom out"
           >
             −
@@ -1381,14 +1466,14 @@ const NotesViewComponent: React.FC<NotesViewProps> = ({ timetable, onToast }) =>
           <button
             type="button"
             className="zoom-val"
-            onClick={() => setZoom(1)}
+            onClick={() => setZoomCentered(1)}
             title="Reset zoom to 100%"
           >
             {Math.round(zoom * 100)}%
           </button>
           <button
             type="button"
-            onClick={() => setZoom((z) => Math.min(2.5, Math.round((z + 0.25) * 100) / 100))}
+            onClick={() => setZoomCentered(zoom + 0.25)}
             aria-label="Zoom in"
           >
             +

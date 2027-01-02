@@ -1423,7 +1423,7 @@ html, body {
   flex-direction: column;
   align-items: center;
   gap: 18px;
-  transform-origin: top center;
+  transform-origin: top left;
   will-change: transform;
 }
 
