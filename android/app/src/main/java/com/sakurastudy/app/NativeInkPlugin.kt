@@ -4,6 +4,7 @@ import android.annotation.SuppressLint
 import android.graphics.Color
 import android.os.Handler
 import android.os.Looper
+import android.util.Log
 import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
@@ -98,49 +99,74 @@ class NativeInkPlugin : Plugin(), InProgressStrokesFinishedListener {
 
     @PluginMethod
     fun configure(call: PluginCall) {
-        enabled = call.getBoolean("enabled", true) ?: true
-        stylusOnly = call.getBoolean("stylusOnly", false) ?: false
-        activePageId = call.getString("pageId", "") ?: ""
-        activeTool = call.getString("tool", "pen") ?: "pen"
-        activeColorHex = call.getString("color", "#4A3540") ?: "#4A3540"
-        activeDisplayColorHex = call.getString("displayColor", activeColorHex) ?: activeColorHex
-        activeSizeCss = (call.getDouble("size", 3.5) ?: 3.5).toFloat()
-
-        readRects(call)
+        val nextEnabled = call.getBoolean("enabled", true) ?: true
+        val nextStylusOnly = call.getBoolean("stylusOnly", false) ?: false
+        val nextPageId = call.getString("pageId", "") ?: ""
+        val nextTool = call.getString("tool", "pen") ?: "pen"
+        val nextColorHex = call.getString("color", "#4A3540") ?: "#4A3540"
+        val nextDisplayColorHex = call.getString("displayColor", nextColorHex) ?: nextColorHex
+        val nextSizeCss = (call.getDouble("size", 3.5) ?: 3.5).toFloat()
+        val rect = parseRects(call)
 
         mainHandler.post {
-            if (!enabled || clipWidthCss < 4f || clipHeightCss < 4f) {
+            try {
+                enabled = nextEnabled
+                stylusOnly = nextStylusOnly
+                activePageId = nextPageId
+                activeTool = nextTool
+                activeColorHex = nextColorHex
+                activeDisplayColorHex = nextDisplayColorHex
+                activeSizeCss = nextSizeCss
+                applyParsedRects(rect)
+
+                if (!enabled || clipWidthCss < 4f || clipHeightCss < 4f) {
+                    hideOverlayInternal()
+                } else {
+                    ensureOverlayAttached()
+                    applyOverlayLayout()
+                    overlayContainer?.visibility = View.VISIBLE
+                }
+                call.resolve()
+            } catch (t: Throwable) {
+                Log.e("NativeInk", "Failed to configure native ink overlay", t)
                 hideOverlayInternal()
-            } else {
-                ensureOverlayAttached()
-                applyOverlayLayout()
-                overlayContainer?.visibility = View.VISIBLE
+                call.reject("NativeInk configure failed: ${t.message}")
             }
-            call.resolve()
         }
     }
 
     @PluginMethod
     fun updateRect(call: PluginCall) {
         val visible = call.getBoolean("visible", true) ?: true
-        readRects(call)
+        val rect = parseRects(call)
         mainHandler.post {
-            if (!enabled || !visible || clipWidthCss < 4f || clipHeightCss < 4f) {
-                overlayContainer?.visibility = View.GONE
-            } else {
-                ensureOverlayAttached()
-                applyOverlayLayout()
-                overlayContainer?.visibility = View.VISIBLE
+            try {
+                applyParsedRects(rect)
+                if (!enabled || !visible || clipWidthCss < 4f || clipHeightCss < 4f) {
+                    overlayContainer?.visibility = View.GONE
+                } else {
+                    ensureOverlayAttached()
+                    applyOverlayLayout()
+                    overlayContainer?.visibility = View.VISIBLE
+                }
+                call.resolve()
+            } catch (t: Throwable) {
+                Log.e("NativeInk", "Failed to update native ink rect", t)
+                hideOverlayInternal()
+                call.resolve()
             }
-            call.resolve()
         }
     }
 
     @PluginMethod
     fun hide(call: PluginCall) {
-        enabled = false
         mainHandler.post {
-            hideOverlayInternal()
+            enabled = false
+            try {
+                hideOverlayInternal()
+            } catch (t: Throwable) {
+                Log.e("NativeInk", "Failed to hide native ink overlay", t)
+            }
             call.resolve()
         }
     }
@@ -153,25 +179,53 @@ class NativeInkPlugin : Plugin(), InProgressStrokesFinishedListener {
             cleanupRunnables.remove(inkId)?.let { mainHandler.removeCallbacks(it) }
             finishedMetaMap.remove(inkId)
             mainHandler.post {
-                inkView?.removeFinishedStrokes(setOf(inkId))
+                try {
+                    inkView?.removeFinishedStrokes(setOf(inkId))
+                } catch (t: Throwable) {
+                    Log.e("NativeInk", "Failed to remove finished stroke", t)
+                }
             }
         }
         call.resolve()
     }
 
-    private fun readRects(call: PluginCall) {
-        pageLeftCss = (call.getDouble("pageLeft", pageLeftCss.toDouble()) ?: 0.0).toFloat()
-        pageTopCss = (call.getDouble("pageTop", pageTopCss.toDouble()) ?: 0.0).toFloat()
-        pageWidthCss = max(1f, (call.getDouble("pageWidth", pageWidthCss.toDouble()) ?: 1.0).toFloat())
-        pageHeightCss = max(1f, (call.getDouble("pageHeight", pageHeightCss.toDouble()) ?: 1.0).toFloat())
+    private data class RectParams(
+        val pageLeft: Float,
+        val pageTop: Float,
+        val pageWidth: Float,
+        val pageHeight: Float,
+        val viewportWidth: Float,
+        val viewportHeight: Float,
+        val clipLeft: Float,
+        val clipTop: Float,
+        val clipWidth: Float,
+        val clipHeight: Float,
+    )
 
-        viewportWidthCss = max(1f, (call.getDouble("viewportWidth", viewportWidthCss.toDouble()) ?: 1.0).toFloat())
-        viewportHeightCss = max(1f, (call.getDouble("viewportHeight", viewportHeightCss.toDouble()) ?: 1.0).toFloat())
+    private fun parseRects(call: PluginCall): RectParams = RectParams(
+        pageLeft = (call.getDouble("pageLeft", pageLeftCss.toDouble()) ?: 0.0).toFloat(),
+        pageTop = (call.getDouble("pageTop", pageTopCss.toDouble()) ?: 0.0).toFloat(),
+        pageWidth = max(1f, (call.getDouble("pageWidth", pageWidthCss.toDouble()) ?: 1.0).toFloat()),
+        pageHeight = max(1f, (call.getDouble("pageHeight", pageHeightCss.toDouble()) ?: 1.0).toFloat()),
+        viewportWidth = max(1f, (call.getDouble("viewportWidth", viewportWidthCss.toDouble()) ?: 1.0).toFloat()),
+        viewportHeight = max(1f, (call.getDouble("viewportHeight", viewportHeightCss.toDouble()) ?: 1.0).toFloat()),
+        clipLeft = (call.getDouble("clipLeft", clipLeftCss.toDouble()) ?: 0.0).toFloat(),
+        clipTop = (call.getDouble("clipTop", clipTopCss.toDouble()) ?: 0.0).toFloat(),
+        clipWidth = max(0f, (call.getDouble("clipWidth", clipWidthCss.toDouble()) ?: 0.0).toFloat()),
+        clipHeight = max(0f, (call.getDouble("clipHeight", clipHeightCss.toDouble()) ?: 0.0).toFloat()),
+    )
 
-        clipLeftCss = (call.getDouble("clipLeft", clipLeftCss.toDouble()) ?: 0.0).toFloat()
-        clipTopCss = (call.getDouble("clipTop", clipTopCss.toDouble()) ?: 0.0).toFloat()
-        clipWidthCss = max(0f, (call.getDouble("clipWidth", clipWidthCss.toDouble()) ?: 0.0).toFloat())
-        clipHeightCss = max(0f, (call.getDouble("clipHeight", clipHeightCss.toDouble()) ?: 0.0).toFloat())
+    private fun applyParsedRects(r: RectParams) {
+        pageLeftCss = r.pageLeft
+        pageTopCss = r.pageTop
+        pageWidthCss = r.pageWidth
+        pageHeightCss = r.pageHeight
+        viewportWidthCss = r.viewportWidth
+        viewportHeightCss = r.viewportHeight
+        clipLeftCss = r.clipLeft
+        clipTopCss = r.clipTop
+        clipWidthCss = r.clipWidth
+        clipHeightCss = r.clipHeight
     }
 
     private fun cssScale(): Pair<Float, Float> {
@@ -192,6 +246,7 @@ class NativeInkPlugin : Plugin(), InProgressStrokesFinishedListener {
             isFocusable = false
             clipChildren = true
             clipToPadding = true
+            visibility = View.GONE
             setBackgroundColor(Color.TRANSPARENT)
         }
 
@@ -200,7 +255,6 @@ class NativeInkPlugin : Plugin(), InProgressStrokesFinishedListener {
                 FrameLayout.LayoutParams.MATCH_PARENT,
                 FrameLayout.LayoutParams.MATCH_PARENT
             )
-            eagerInit()
             addFinishedStrokesListener(this@NativeInkPlugin)
         }
 
@@ -208,11 +262,23 @@ class NativeInkPlugin : Plugin(), InProgressStrokesFinishedListener {
         val motionPredictor = MotionEventPredictor.newInstance(container)
 
         container.setOnTouchListener { view, event ->
-            handleOverlayTouch(view, strokesView, motionPredictor, event)
+            try {
+                handleOverlayTouch(view, strokesView, motionPredictor, event)
+            } catch (t: Throwable) {
+                Log.e("NativeInk", "Touch error in native ink overlay", t)
+                cancelActiveStroke(null)
+                false
+            }
         }
 
-        val lp = FrameLayout.LayoutParams(0, 0)
-        parent.addView(container, lp)
+        // Add with generic ViewGroup.LayoutParams so CoordinatorLayout generates
+        // its own CoordinatorLayout.LayoutParams subclass (never force FrameLayout.LayoutParams!).
+        parent.addView(container, ViewGroup.LayoutParams(0, 0))
+        try {
+            strokesView.eagerInit()
+        } catch (t: Throwable) {
+            Log.e("NativeInk", "eagerInit skipped", t)
+        }
 
         overlayContainer = container
         inkView = strokesView
@@ -224,7 +290,9 @@ class NativeInkPlugin : Plugin(), InProgressStrokesFinishedListener {
         val wv = bridge?.webView ?: return
         val (sx, sy) = cssScale()
 
-        val lp = (container.layoutParams as? FrameLayout.LayoutParams) ?: FrameLayout.LayoutParams(0, 0)
+        // Mutate the existing parent-owned LayoutParams (CoordinatorLayout.LayoutParams) in-place!
+        // Replacing it with FrameLayout.LayoutParams causes a fatal ClassCastException in CoordinatorLayout.
+        val lp = container.layoutParams as? ViewGroup.MarginLayoutParams ?: return
         val targetW = max(0, (clipWidthCss * sx).toInt())
         val targetH = max(0, (clipHeightCss * sy).toInt())
         val targetLeft = wv.left + (clipLeftCss * sx).toInt()
@@ -235,7 +303,7 @@ class NativeInkPlugin : Plugin(), InProgressStrokesFinishedListener {
             lp.height = targetH
             lp.leftMargin = targetLeft
             lp.topMargin = targetTop
-            container.layoutParams = lp
+            container.requestLayout()
         }
     }
 
@@ -405,11 +473,16 @@ class NativeInkPlugin : Plugin(), InProgressStrokesFinishedListener {
                 meta.points.add(toNormPoint(event, ptrIdx))
 
                 motionPredictor.record(event)
-                val predicted = motionPredictor.predict()
+                val predicted = try { motionPredictor.predict() } catch (_: Throwable) { null }
                 try {
-                    strokesView.addToStroke(event, activePointerId, strokeId, predicted)
+                    val safePredicted = if (predicted != null && predicted.findPointerIndex(activePointerId) >= 0) {
+                        predicted
+                    } else {
+                        null
+                    }
+                    strokesView.addToStroke(event, activePointerId, strokeId, safePredicted)
                 } finally {
-                    predicted?.recycle()
+                    try { predicted?.recycle() } catch (_: Throwable) {}
                 }
                 return true
             }
