@@ -470,8 +470,8 @@ export function App() {
       data-bounce={String(settings.bounceMascot)}
     >
       <div className="phone-shell">
-        {/* Soft Floating Sakura Petals Background */}
-        {settings.showPetals && (
+        {/* Soft Floating Sakura Petals Background (paused inside Notes for silky 120Hz writing) */}
+        {settings.showPetals && activeTab !== 'notes' && (
           <div className="petal-layer" aria-hidden="true">
             <span className="petal" style={{ left: '8%', animationDuration: '14s', animationDelay: '0s' }} />
             <span className="petal lav" style={{ left: '28%', animationDuration: '18s', animationDelay: '3s' }} />

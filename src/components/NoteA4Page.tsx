@@ -34,19 +34,20 @@ interface NoteA4PageProps {
   inkSize: number;
   palmReject: boolean;
   onTitleChange: (title: string) => void;
-  onHtmlChange: (html: string) => void;
-  onAddStroke: (stroke: InkStroke) => void;
-  onAddShape: (shape: NoteShape) => void;
-  onEraseItems: (strokeIds: string[], shapeIds: string[]) => void;
+  onHtmlChange: (pageId: string, html: string) => void;
+  onAddStroke: (pageId: string, stroke: InkStroke) => void;
+  onAddShape: (pageId: string, shape: NoteShape) => void;
+  onEraseItems: (pageId: string, strokeIds: string[], shapeIds: string[]) => void;
   onTransformItems: (
+    pageId: string,
     strokeIds: string[],
     shapeIds: string[],
     transform: LassoTransform
   ) => void;
-  onUpdateSticker: (stickerId: string, x: number, y: number) => void;
-  onDeleteSticker: (stickerId: string) => void;
-  onDeletePage: () => void;
-  onFocusPage: () => void;
+  onUpdateSticker: (pageId: string, stickerId: string, x: number, y: number) => void;
+  onDeleteSticker: (pageId: string, stickerId: string) => void;
+  onDeletePage: (pageId: string) => void;
+  onFocusPage: (pageId: string) => void;
   onAutoEnableStylusOnly?: () => void;
   onToast: (msg: string) => void;
 }
@@ -95,17 +96,10 @@ function resolveDisplayColor(color: string, darkPaper: boolean, isHighlighter: b
   return color;
 }
 
-function renderVectorStroke(
-  ctx: CanvasRenderingContext2D,
-  stroke: InkStroke,
-  width: number,
-  height: number,
-  darkPaper: boolean,
-  tf?: LassoTransform
-) {
-  if (stroke.points.length === 0) return;
+// Cache compiled Path2Ds per stroke + viewport size so perfect-freehand only runs ONCE per stroke!
+const strokePathCache = new WeakMap<InkStroke, { key: string; path: Path2D }>();
 
-  // Compute average tilt shading multiplier so tilting S Pen/Apple Pencil widens calligraphy/shading!
+function buildStrokePath(stroke: InkStroke, width: number, height: number): Path2D | null {
   let avgTilt = 0;
   let hasTilt = false;
   for (const pt of stroke.points) {
@@ -117,9 +111,8 @@ function renderVectorStroke(
   const tiltBoost = hasTilt ? 1 + (avgTilt / stroke.points.length) * 1.45 : 1;
 
   const scaled = stroke.points.map((pt) => {
-    const p2 = tf ? transformPoint(pt.x, pt.y, tf) : pt;
     const pressure = pt.t ? Math.min(1, pt.p + pt.t * 0.25) : pt.p;
-    return [p2.x * width, p2.y * height, pressure];
+    return [pt.x * width, pt.y * height, pressure];
   });
 
   const isFountain = stroke.tool === 'fountain';
@@ -131,15 +124,81 @@ function renderVectorStroke(
     : stroke.size * (1 + (tiltBoost - 1) * 0.65);
 
   const outline = getStroke(scaled, {
-    size: baseSize * (tf ? tf.scale : 1),
+    size: baseSize,
     thinning: isHighlighter ? 0 : isFountain ? 0.72 : 0.45,
     smoothing: 0.62,
     streamline: isFountain ? 0.45 : 0.58,
     simulatePressure: !stroke.points.some((pt) => pt.p !== 0.5),
   });
 
-  if (!outline.length) return;
-  const path = new Path2D(getSvgPathFromStroke(outline));
+  if (!outline.length) return null;
+  return new Path2D(getSvgPathFromStroke(outline));
+}
+
+function renderVectorStroke(
+  ctx: CanvasRenderingContext2D,
+  stroke: InkStroke,
+  width: number,
+  height: number,
+  darkPaper: boolean,
+  tf?: LassoTransform,
+  useCache = true,
+  predictedPoints?: InkPoint[]
+) {
+  if (stroke.points.length === 0) return;
+  const isHighlighter = stroke.tool === 'highlighter';
+
+  let path: Path2D | null = null;
+  if (!tf && useCache && (!predictedPoints || predictedPoints.length === 0)) {
+    const key = `${width}x${height}`;
+    const cached = strokePathCache.get(stroke);
+    if (cached && cached.key === key) {
+      path = cached.path;
+    } else {
+      path = buildStrokePath(stroke, width, height);
+      if (path) strokePathCache.set(stroke, { key, path });
+    }
+  } else {
+    const sourcePoints = predictedPoints && predictedPoints.length > 0
+      ? [...stroke.points, ...predictedPoints]
+      : stroke.points;
+
+    let avgTilt = 0;
+    let hasTilt = false;
+    for (const pt of sourcePoints) {
+      if (typeof pt.t === 'number' && pt.t > 0.08) {
+        avgTilt += pt.t;
+        hasTilt = true;
+      }
+    }
+    const tiltBoost = hasTilt ? 1 + (avgTilt / sourcePoints.length) * 1.45 : 1;
+
+    const scaled = sourcePoints.map((pt) => {
+      const p2 = tf ? transformPoint(pt.x, pt.y, tf) : pt;
+      const pressure = pt.t ? Math.min(1, pt.p + pt.t * 0.25) : pt.p;
+      return [p2.x * width, p2.y * height, pressure];
+    });
+
+    const isFountain = stroke.tool === 'fountain';
+    const baseSize = isHighlighter
+      ? Math.max(14, stroke.size * 3.8 * tiltBoost)
+      : isFountain
+      ? stroke.size * 1.4 * tiltBoost
+      : stroke.size * (1 + (tiltBoost - 1) * 0.65);
+
+    const outline = getStroke(scaled, {
+      size: baseSize * (tf ? tf.scale : 1),
+      thinning: isHighlighter ? 0 : isFountain ? 0.72 : 0.45,
+      smoothing: 0.62,
+      streamline: isFountain ? 0.45 : 0.58,
+      simulatePressure: !sourcePoints.some((pt) => pt.p !== 0.5),
+    });
+
+    if (!outline.length) return;
+    path = new Path2D(getSvgPathFromStroke(outline));
+  }
+
+  if (!path) return;
   ctx.save();
   ctx.globalAlpha = isHighlighter ? (darkPaper ? 0.34 : 0.28) : 1;
   ctx.fillStyle = resolveDisplayColor(stroke.color, darkPaper, isHighlighter);
@@ -224,7 +283,7 @@ function computeTiltNorm(ev: PointerEvent): number {
   return Math.max(0, Math.min(1, mag / 60));
 }
 
-export const NoteA4Page: React.FC<NoteA4PageProps> = ({
+const NoteA4PageComponent: React.FC<NoteA4PageProps> = ({
   noteTitle,
   page,
   pageIndex,
@@ -250,12 +309,14 @@ export const NoteA4Page: React.FC<NoteA4PageProps> = ({
   onToast,
 }) => {
   const wrapRef = useRef<HTMLDivElement | null>(null);
-  const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const dryCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const wetCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const editableRef = useRef<HTMLDivElement | null>(null);
 
   const strokesRef = useRef<InkStroke[]>(page.strokes);
   const shapesRef = useRef<NoteShape[]>(page.shapes || []);
   const activeStrokeRef = useRef<InkStroke | null>(null);
+  const predictedPtsRef = useRef<InkPoint[]>([]);
   const previewShapeRef = useRef<NoteShape | null>(null);
   const erasedStrokesRef = useRef<Set<string>>(new Set());
   const erasedShapesRef = useRef<Set<string>>(new Set());
@@ -266,6 +327,9 @@ export const NoteA4Page: React.FC<NoteA4PageProps> = ({
   const lassoStartRef = useRef<{ pt: InkPoint; dist: number; angle: number } | null>(null);
   const lassoTfRef = useRef<LassoTransform>({ cx: 0.5, cy: 0.5, dx: 0, dy: 0, scale: 1, angle: 0 });
   const isDrawingRef = useRef(false);
+  const dryRafRef = useRef<number | null>(null);
+  const wetRafRef = useRef<number | null>(null);
+  const sizeRef = useRef<{ w: number; h: number; dpr: number }>({ w: 1, h: 1, dpr: 1 });
 
   const [activeStickerId, setActiveStickerId] = useState<string | null>(null);
   const stickerDragRef = useRef<{ id: string; startX: number; startY: number; origX: number; origY: number } | null>(null);
@@ -273,21 +337,38 @@ export const NoteA4Page: React.FC<NoteA4PageProps> = ({
   strokesRef.current = page.strokes;
   shapesRef.current = page.shapes || [];
 
-  const redraw = useCallback(() => {
-    const canvas = canvasRef.current;
+  const syncCanvasSizes = useCallback(() => {
     const wrap = wrapRef.current;
-    if (!canvas || !wrap) return;
-    const rect = wrap.getBoundingClientRect();
-    const w = Math.max(1, Math.round(rect.width));
-    const h = Math.max(1, Math.round(rect.height));
-    const dpr = Math.min(window.devicePixelRatio || 1, 2.5);
+    const dry = dryCanvasRef.current;
+    const wet = wetCanvasRef.current;
+    if (!wrap || !dry || !wet) return null;
 
-    if (canvas.width !== Math.round(w * dpr) || canvas.height !== Math.round(h * dpr)) {
-      canvas.width = Math.round(w * dpr);
-      canvas.height = Math.round(h * dpr);
+    const w = Math.max(1, Math.round(wrap.clientWidth));
+    const h = Math.max(1, Math.round(wrap.clientHeight));
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    const pw = Math.round(w * dpr);
+    const ph = Math.round(h * dpr);
+
+    if (dry.width !== pw || dry.height !== ph) {
+      dry.width = pw;
+      dry.height = ph;
     }
+    if (wet.width !== pw || wet.height !== ph) {
+      wet.width = pw;
+      wet.height = ph;
+    }
+    sizeRef.current = { w, h, dpr };
+    return sizeRef.current;
+  }, []);
 
-    const ctx = canvas.getContext('2d', { desynchronized: true }) || canvas.getContext('2d');
+  /** Dry layer: renders committed strokes & shapes using cached Path2Ds (rarely runs!) */
+  const redrawDry = useCallback(() => {
+    const canvas = dryCanvasRef.current;
+    const sz = syncCanvasSizes();
+    if (!canvas || !sz) return;
+    const { w, h, dpr } = sz;
+
+    const ctx = canvas.getContext('2d');
     if (!ctx) return;
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     ctx.clearRect(0, 0, w, h);
@@ -295,8 +376,8 @@ export const NoteA4Page: React.FC<NoteA4PageProps> = ({
     const activeLasso = lassoRef.current;
     const tf = lassoTfRef.current;
     const isTransforming = Boolean(activeLasso && lassoActionRef.current !== 'none');
-    const lassoStrokeSet = activeLasso ? new Set(activeLasso.strokeIds) : null;
-    const lassoShapeSet = activeLasso ? new Set(activeLasso.shapeIds) : null;
+    const lassoStrokeSet = activeLasso && isTransforming ? new Set(activeLasso.strokeIds) : null;
+    const lassoShapeSet = activeLasso && isTransforming ? new Set(activeLasso.shapeIds) : null;
 
     for (const sh of shapesRef.current) {
       if (erasedShapesRef.current.has(sh.id)) continue;
@@ -306,30 +387,51 @@ export const NoteA4Page: React.FC<NoteA4PageProps> = ({
         w,
         h,
         darkPaper,
-        isTransforming && lassoShapeSet?.has(sh.id) ? tf : undefined
+        lassoShapeSet?.has(sh.id) ? tf : undefined
       );
     }
 
     for (const s of strokesRef.current) {
       if (erasedStrokesRef.current.has(s.id)) continue;
+      const itemTf = lassoStrokeSet?.has(s.id) ? tf : undefined;
+      renderVectorStroke(ctx, s, w, h, darkPaper, itemTf, !itemTf);
+    }
+  }, [darkPaper, syncCanvasSizes]);
+
+  /** Wet layer: ONLY clears & redraws the single active stroke / preview shape / lasso box! */
+  const redrawWet = useCallback(() => {
+    const canvas = wetCanvasRef.current;
+    if (!canvas) return;
+    if (sizeRef.current.w <= 1 || sizeRef.current.h <= 1) {
+      const sz = syncCanvasSizes();
+      if (!sz) return;
+    }
+
+    const ctx = canvas.getContext('2d', { desynchronized: true }) || canvas.getContext('2d');
+    if (!ctx) return;
+    const cw = sizeRef.current.w;
+    const ch = sizeRef.current.h;
+    ctx.setTransform(sizeRef.current.dpr, 0, 0, sizeRef.current.dpr, 0, 0);
+    ctx.clearRect(0, 0, cw, ch);
+
+    if (previewShapeRef.current) {
+      renderVectorShape(ctx, previewShapeRef.current, cw, ch, darkPaper);
+    }
+    if (activeStrokeRef.current) {
       renderVectorStroke(
         ctx,
-        s,
-        w,
-        h,
+        activeStrokeRef.current,
+        cw,
+        ch,
         darkPaper,
-        isTransforming && lassoStrokeSet?.has(s.id) ? tf : undefined
+        undefined,
+        false,
+        predictedPtsRef.current
       );
     }
 
-    if (previewShapeRef.current) {
-      renderVectorShape(ctx, previewShapeRef.current, w, h, darkPaper);
-    }
-    if (activeStrokeRef.current) {
-      renderVectorStroke(ctx, activeStrokeRef.current, w, h, darkPaper);
-    }
-
-    // Lasso selection box + Resize (bottom-right square) + Rotate (top circle) handles
+    const activeLasso = lassoRef.current;
+    const tf = lassoTfRef.current;
     if (lassoPreviewRef.current) {
       const p = lassoPreviewRef.current;
       ctx.save();
@@ -337,14 +439,14 @@ export const NoteA4Page: React.FC<NoteA4PageProps> = ({
       ctx.strokeStyle = '#9F85E8';
       ctx.lineWidth = 1.8;
       ctx.setLineDash([6, 4]);
-      ctx.fillRect(p.x1 * w, p.y1 * h, (p.x2 - p.x1) * w, (p.y2 - p.y1) * h);
-      ctx.strokeRect(p.x1 * w, p.y1 * h, (p.x2 - p.x1) * w, (p.y2 - p.y1) * h);
+      ctx.fillRect(p.x1 * cw, p.y1 * ch, (p.x2 - p.x1) * cw, (p.y2 - p.y1) * ch);
+      ctx.strokeRect(p.x1 * cw, p.y1 * ch, (p.x2 - p.x1) * cw, (p.y2 - p.y1) * ch);
       ctx.restore();
     } else if (activeLasso) {
-      const cx = ((activeLasso.x1 + activeLasso.x2) / 2 + tf.dx) * w;
-      const cy = ((activeLasso.y1 + activeLasso.y2) / 2 + tf.dy) * h;
-      const bw = Math.abs(activeLasso.x2 - activeLasso.x1) * w * tf.scale;
-      const bh = Math.abs(activeLasso.y2 - activeLasso.y1) * h * tf.scale;
+      const cx = ((activeLasso.x1 + activeLasso.x2) / 2 + tf.dx) * cw;
+      const cy = ((activeLasso.y1 + activeLasso.y2) / 2 + tf.dy) * ch;
+      const bw = Math.abs(activeLasso.x2 - activeLasso.x1) * cw * tf.scale;
+      const bh = Math.abs(activeLasso.y2 - activeLasso.y1) * ch * tf.scale;
 
       ctx.save();
       ctx.translate(cx, cy);
@@ -358,7 +460,6 @@ export const NoteA4Page: React.FC<NoteA4PageProps> = ({
       ctx.strokeRect(-bw / 2, -bh / 2, bw, bh);
       ctx.setLineDash([]);
 
-      // Rotate handle stem + circle at top center
       ctx.beginPath();
       ctx.moveTo(0, -bh / 2);
       ctx.lineTo(0, -bh / 2 - 22);
@@ -373,7 +474,6 @@ export const NoteA4Page: React.FC<NoteA4PageProps> = ({
       ctx.strokeStyle = '#7B5FC9';
       ctx.stroke();
 
-      // Resize handle square at bottom-right corner
       ctx.fillStyle = '#FF8FAB';
       ctx.strokeStyle = '#FFFFFF';
       ctx.lineWidth = 2;
@@ -382,7 +482,30 @@ export const NoteA4Page: React.FC<NoteA4PageProps> = ({
 
       ctx.restore();
     }
-  }, [darkPaper]);
+  }, [darkPaper, syncCanvasSizes]);
+
+  const scheduleDryRedraw = useCallback(() => {
+    if (dryRafRef.current !== null) return;
+    dryRafRef.current = requestAnimationFrame(() => {
+      dryRafRef.current = null;
+      redrawDry();
+    });
+  }, [redrawDry]);
+
+  const scheduleWetRedraw = useCallback(() => {
+    if (wetRafRef.current !== null) return;
+    wetRafRef.current = requestAnimationFrame(() => {
+      wetRafRef.current = null;
+      redrawWet();
+    });
+  }, [redrawWet]);
+
+  useEffect(() => {
+    return () => {
+      if (dryRafRef.current !== null) cancelAnimationFrame(dryRafRef.current);
+      if (wetRafRef.current !== null) cancelAnimationFrame(wetRafRef.current);
+    };
+  }, []);
 
   useEffect(() => {
     if (toolMode !== 'lasso') {
@@ -390,9 +513,10 @@ export const NoteA4Page: React.FC<NoteA4PageProps> = ({
       lassoPreviewRef.current = null;
       lassoActionRef.current = 'none';
       lassoTfRef.current = { cx: 0.5, cy: 0.5, dx: 0, dy: 0, scale: 1, angle: 0 };
-      redraw();
+      redrawDry();
+      redrawWet();
     }
-  }, [toolMode, redraw]);
+  }, [toolMode, redrawDry, redrawWet]);
 
   useEffect(() => {
     if (editableRef.current && editableRef.current.innerHTML !== page.html) {
@@ -402,16 +526,19 @@ export const NoteA4Page: React.FC<NoteA4PageProps> = ({
   }, [page.id]);
 
   useEffect(() => {
-    redraw();
-  }, [page.strokes, page.shapes, darkPaper, redraw]);
+    redrawDry();
+  }, [page.strokes, page.shapes, darkPaper, redrawDry]);
 
   useEffect(() => {
     const wrap = wrapRef.current;
     if (!wrap) return;
-    const ro = new ResizeObserver(() => redraw());
+    const ro = new ResizeObserver(() => {
+      scheduleDryRedraw();
+      scheduleWetRedraw();
+    });
     ro.observe(wrap);
     return () => ro.disconnect();
-  }, [redraw]);
+  }, [scheduleDryRedraw, scheduleWetRedraw]);
 
   const toNormPoint = (e: React.PointerEvent<HTMLCanvasElement>): InkPoint => {
     const rect = e.currentTarget.getBoundingClientRect();
@@ -436,7 +563,7 @@ export const NoteA4Page: React.FC<NoteA4PageProps> = ({
 
     e.preventDefault();
     e.currentTarget.setPointerCapture(e.pointerId);
-    onFocusPage();
+    onFocusPage(page.id);
     setActiveStickerId(null);
     isDrawingRef.current = true;
     erasedStrokesRef.current.clear();
@@ -452,7 +579,7 @@ export const NoteA4Page: React.FC<NoteA4PageProps> = ({
       for (const sh of shapesRef.current) {
         if (pointNearShape(pt, sh, 0.032)) erasedShapesRef.current.add(sh.id);
       }
-      redraw();
+      scheduleDryRedraw();
       return;
     }
 
@@ -467,7 +594,7 @@ export const NoteA4Page: React.FC<NoteA4PageProps> = ({
         x2: pt.x,
         y2: pt.y,
       };
-      redraw();
+      scheduleWetRedraw();
       return;
     }
 
@@ -481,7 +608,6 @@ export const NoteA4Page: React.FC<NoteA4PageProps> = ({
         const px = pt.x * rect.width;
         const py = pt.y * rect.height;
 
-        // Hit-test Rotate handle (top center - 24px above top edge)
         const rotHx = cx * rect.width;
         const rotHy = box.y1 * rect.height - 24;
         if (Math.hypot(px - rotHx, py - rotHy) <= 18) {
@@ -491,7 +617,6 @@ export const NoteA4Page: React.FC<NoteA4PageProps> = ({
           return;
         }
 
-        // Hit-test Resize handle (bottom-right corner)
         const resHx = box.x2 * rect.width;
         const resHy = box.y2 * rect.height;
         if (Math.hypot(px - resHx, py - resHy) <= 18) {
@@ -501,7 +626,6 @@ export const NoteA4Page: React.FC<NoteA4PageProps> = ({
           return;
         }
 
-        // Hit-test Move (inside box)
         if (pt.x >= box.x1 && pt.x <= box.x2 && pt.y >= box.y1 && pt.y <= box.y2) {
           lassoActionRef.current = 'move';
           lassoTfRef.current = { cx, cy, dx: 0, dy: 0, scale: 1, angle: 0 };
@@ -514,10 +638,11 @@ export const NoteA4Page: React.FC<NoteA4PageProps> = ({
       lassoActionRef.current = 'none';
       lassoStartRef.current = null;
       lassoPreviewRef.current = { x1: pt.x, y1: pt.y, x2: pt.x, y2: pt.y };
-      redraw();
+      scheduleWetRedraw();
       return;
     }
 
+    predictedPtsRef.current = [];
     activeStrokeRef.current = {
       id: `st-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
       tool: toolMode,
@@ -525,7 +650,7 @@ export const NoteA4Page: React.FC<NoteA4PageProps> = ({
       size: inkSize,
       points: [pt],
     };
-    redraw();
+    scheduleWetRedraw();
   };
 
   const handlePointerMove = (e: React.PointerEvent<HTMLCanvasElement>) => {
@@ -550,14 +675,14 @@ export const NoteA4Page: React.FC<NoteA4PageProps> = ({
           changed = true;
         }
       }
-      if (changed) redraw();
+      if (changed) scheduleDryRedraw();
       return;
     }
 
     if (toolMode === 'shape' && previewShapeRef.current) {
       previewShapeRef.current.x2 = pt.x;
       previewShapeRef.current.y2 = pt.y;
-      redraw();
+      scheduleWetRedraw();
       return;
     }
 
@@ -576,17 +701,18 @@ export const NoteA4Page: React.FC<NoteA4PageProps> = ({
           const curAngle = Math.atan2(pt.y - tf.cy, pt.x - tf.cx);
           lassoTfRef.current = { ...tf, angle: curAngle - start.angle };
         }
+        scheduleDryRedraw();
       } else if (lassoPreviewRef.current) {
         lassoPreviewRef.current.x2 = pt.x;
         lassoPreviewRef.current.y2 = pt.y;
       }
-      redraw();
+      scheduleWetRedraw();
       return;
     }
 
     const active = activeStrokeRef.current;
     if (!active) return;
-    const native = e.nativeEvent as PointerEvent;
+    const native = e.nativeEvent as PointerEvent & { getPredictedEvents?: () => PointerEvent[] };
     const events = typeof native.getCoalescedEvents === 'function' ? native.getCoalescedEvents() : [native];
     const rect = e.currentTarget.getBoundingClientRect();
     const w = Math.max(1, rect.width);
@@ -599,7 +725,19 @@ export const NoteA4Page: React.FC<NoteA4PageProps> = ({
         t: computeTiltNorm(ev),
       });
     }
-    redraw();
+    // Use Pointer Events Level 3 predicted events on supported browsers for snappier wet ink!
+    if (typeof native.getPredictedEvents === 'function') {
+      const pred = native.getPredictedEvents();
+      predictedPtsRef.current = pred.slice(0, 3).map((ev) => ({
+        x: Math.max(0, Math.min(1, (ev.clientX - rect.left) / w)),
+        y: Math.max(0, Math.min(1, (ev.clientY - rect.top) / h)),
+        p: ev.pointerType === 'pen' && ev.pressure > 0 ? ev.pressure : 0.5,
+        t: computeTiltNorm(ev),
+      }));
+    } else {
+      predictedPtsRef.current = [];
+    }
+    scheduleWetRedraw();
   };
 
   const finishPointer = () => {
@@ -611,17 +749,16 @@ export const NoteA4Page: React.FC<NoteA4PageProps> = ({
       const shIds = Array.from(erasedShapesRef.current);
       erasedStrokesRef.current.clear();
       erasedShapesRef.current.clear();
-      onEraseItems(sIds, shIds);
+      onEraseItems(page.id, sIds, shIds);
       return;
     }
 
     if (previewShapeRef.current) {
       const done = previewShapeRef.current;
       previewShapeRef.current = null;
+      redrawWet();
       if (Math.hypot(done.x2 - done.x1, done.y2 - done.y1) > 0.01) {
-        onAddShape(done);
-      } else {
-        redraw();
+        onAddShape(page.id, done);
       }
       return;
     }
@@ -653,9 +790,11 @@ export const NoteA4Page: React.FC<NoteA4PageProps> = ({
             x2: ncx + halfW,
             y2: ncy + halfH,
           };
-          onTransformItems(box.strokeIds, box.shapeIds, tf);
+          onTransformItems(page.id, box.strokeIds, box.shapeIds, tf);
+        } else {
+          redrawDry();
         }
-        redraw();
+        redrawWet();
         return;
       }
 
@@ -679,7 +818,7 @@ export const NoteA4Page: React.FC<NoteA4PageProps> = ({
         } else {
           lassoRef.current = null;
         }
-        redraw();
+        redrawWet();
       }
       return;
     }
@@ -687,7 +826,9 @@ export const NoteA4Page: React.FC<NoteA4PageProps> = ({
     if (activeStrokeRef.current) {
       const done = activeStrokeRef.current;
       activeStrokeRef.current = null;
-      if (done.points.length >= 1) onAddStroke(done);
+      predictedPtsRef.current = [];
+      redrawWet();
+      if (done.points.length >= 1) onAddStroke(page.id, done);
     }
   };
 
@@ -726,7 +867,7 @@ export const NoteA4Page: React.FC<NoteA4PageProps> = ({
     const nx = Number(e.currentTarget.dataset.nx);
     const ny = Number(e.currentTarget.dataset.ny);
     if (!Number.isNaN(nx) && !Number.isNaN(ny)) {
-      onUpdateSticker(st.id, nx, ny);
+      onUpdateSticker(page.id, st.id, nx, ny);
     }
   };
 
@@ -770,7 +911,7 @@ export const NoteA4Page: React.FC<NoteA4PageProps> = ({
               type="button"
               className="icon-btn danger"
               style={{ width: 28, height: 28, borderRadius: 10 }}
-              onClick={onDeletePage}
+              onClick={() => onDeletePage(page.id)}
               title={`Delete page ${pageIndex + 1}`}
               aria-label={`Delete page ${pageIndex + 1}`}
             >
@@ -818,14 +959,23 @@ export const NoteA4Page: React.FC<NoteA4PageProps> = ({
           }
           className={`a4-editable ${paperClass}`}
           style={{ position: 'relative', zIndex: 1, background: page.bgImage ? 'transparent' : undefined }}
-          onFocus={onFocusPage}
-          onInput={(e) => onHtmlChange(e.currentTarget.innerHTML)}
+          onFocus={() => onFocusPage(page.id)}
+          onInput={(e) => onHtmlChange(page.id, e.currentTarget.innerHTML)}
         />
 
+        {/* Static Dry Ink Layer (cached Path2Ds — never re-tessellates on pen move!) */}
         <canvas
-          ref={canvasRef}
+          ref={dryCanvasRef}
+          className="a4-ink-canvas"
+          style={{ pointerEvents: 'none', zIndex: 3 }}
+        />
+
+        {/* Low-Latency Live Wet Ink Layer (ONLY renders the active stroke/shape/lasso!) */}
+        <canvas
+          ref={wetCanvasRef}
           className="a4-ink-canvas"
           style={{
+            zIndex: 4,
             pointerEvents: isDrawingMode ? 'auto' : 'none',
             // Crucial! When Stylus-Only (palmReject) is ON, let fingers scroll & pinch-zoom natively!
             touchAction: isDrawingMode ? (palmReject ? 'pan-x pan-y pinch-zoom' : 'none') : 'auto',
@@ -876,7 +1026,7 @@ export const NoteA4Page: React.FC<NoteA4PageProps> = ({
                 aria-label="Delete sticker"
                 onClick={(e) => {
                   e.stopPropagation();
-                  onDeleteSticker(st.id);
+                  onDeleteSticker(page.id, st.id);
                   setActiveStickerId(null);
                 }}
                 style={{
@@ -912,3 +1062,5 @@ export const NoteA4Page: React.FC<NoteA4PageProps> = ({
     </div>
   );
 };
+
+export const NoteA4Page = React.memo(NoteA4PageComponent);

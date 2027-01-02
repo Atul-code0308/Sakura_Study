@@ -8,8 +8,11 @@ const STORE_NAME = 'notes';
  * Zero-dependency IndexedDB storage for unlimited notes, unlimited A4 pages,
  * and crisp vector stylus strokes (avoids the tiny ~5 MB localStorage limit!).
  */
+let cachedDbPromise: Promise<IDBDatabase> | null = null;
+
 function openNotesDb(): Promise<IDBDatabase> {
-  return new Promise((resolve, reject) => {
+  if (cachedDbPromise) return cachedDbPromise;
+  cachedDbPromise = new Promise<IDBDatabase>((resolve, reject) => {
     const req = indexedDB.open(DB_NAME, DB_VERSION);
     req.onupgradeneeded = () => {
       const db = req.result;
@@ -18,9 +21,23 @@ function openNotesDb(): Promise<IDBDatabase> {
         store.createIndex('updatedAt', 'updatedAt', { unique: false });
       }
     };
-    req.onsuccess = () => resolve(req.result);
-    req.onerror = () => reject(req.error);
+    req.onsuccess = () => {
+      const db = req.result;
+      db.onversionchange = () => {
+        db.close();
+        cachedDbPromise = null;
+      };
+      db.onclose = () => {
+        cachedDbPromise = null;
+      };
+      resolve(db);
+    };
+    req.onerror = () => {
+      cachedDbPromise = null;
+      reject(req.error);
+    };
   });
+  return cachedDbPromise;
 }
 
 export async function getAllNotes(): Promise<StudyNote[]> {

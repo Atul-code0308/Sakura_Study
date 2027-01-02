@@ -290,21 +290,23 @@ class NativeInkPlugin : Plugin(), InProgressStrokesFinishedListener {
         val wv = bridge?.webView ?: return
         val (sx, sy) = cssScale()
 
-        // Mutate the existing parent-owned LayoutParams (CoordinatorLayout.LayoutParams) in-place!
-        // Replacing it with FrameLayout.LayoutParams causes a fatal ClassCastException in CoordinatorLayout.
+        // Mutate the existing parent-owned LayoutParams (CoordinatorLayout.LayoutParams) in-place
+        // ONLY when width/height actually change. Use GPU translationX/Y for zero-layout scroll tracking!
         val lp = container.layoutParams as? ViewGroup.MarginLayoutParams ?: return
         val targetW = max(0, (clipWidthCss * sx).toInt())
         val targetH = max(0, (clipHeightCss * sy).toInt())
-        val targetLeft = wv.left + (clipLeftCss * sx).toInt()
-        val targetTop = wv.top + (clipTopCss * sy).toInt()
+        val targetLeft = (wv.left + (clipLeftCss * sx)).toFloat()
+        val targetTop = (wv.top + (clipTopCss * sy)).toFloat()
 
-        if (lp.width != targetW || lp.height != targetH || lp.leftMargin != targetLeft || lp.topMargin != targetTop) {
+        if (lp.width != targetW || lp.height != targetH || lp.leftMargin != 0 || lp.topMargin != 0) {
             lp.width = targetW
             lp.height = targetH
-            lp.leftMargin = targetLeft
-            lp.topMargin = targetTop
+            lp.leftMargin = 0
+            lp.topMargin = 0
             container.requestLayout()
         }
+        if (container.translationX != targetLeft) container.translationX = targetLeft
+        if (container.translationY != targetTop) container.translationY = targetTop
     }
 
     private fun hideOverlayInternal() {

@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowLeft,
   BookOpen,
@@ -85,7 +85,7 @@ function formatSec(sec: number): string {
   return `${m}:${String(s).padStart(2, '0')}`;
 }
 
-export const NotesView: React.FC<NotesViewProps> = ({ timetable, onToast }) => {
+const NotesViewComponent: React.FC<NotesViewProps> = ({ timetable, onToast }) => {
   const [notes, setNotes] = useState<StudyNote[]>([]);
   const [loaded, setLoaded] = useState(false);
   const [activeNoteId, setActiveNoteId] = useState<string | null>(null);
@@ -170,17 +170,37 @@ export const NotesView: React.FC<NotesViewProps> = ({ timetable, onToast }) => {
   const pdfInputRef = useRef<HTMLInputElement | null>(null);
   const toolbarRef = useRef<HTMLDivElement | null>(null);
   const saveTimerRef = useRef<number | null>(null);
+  const pendingNoteRef = useRef<StudyNote | null>(null);
+  const undoStackRef = useRef<UndoEntry[]>([]);
+
+  const flushPendingSave = useCallback(() => {
+    if (saveTimerRef.current) {
+      window.clearTimeout(saveTimerRef.current);
+      saveTimerRef.current = null;
+    }
+    if (pendingNoteRef.current) {
+      const toSave = pendingNoteRef.current;
+      pendingNoteRef.current = null;
+      void putNote(toSave);
+    }
+  }, []);
 
   useEffect(() => {
     void getAllNotes().then((list) => {
       setNotes(list);
       setLoaded(true);
     });
+    const onVisibility = () => {
+      if (document.visibilityState === 'hidden') flushPendingSave();
+    };
+    document.addEventListener('visibilitychange', onVisibility);
     return () => {
+      document.removeEventListener('visibilitychange', onVisibility);
+      flushPendingSave();
       if (recTimerRef.current) window.clearInterval(recTimerRef.current);
       audioPlayerRef.current?.pause();
     };
-  }, []);
+  }, [flushPendingSave]);
 
   useEffect(() => {
     const onDocClick = (e: MouseEvent) => {
@@ -192,21 +212,33 @@ export const NotesView: React.FC<NotesViewProps> = ({ timetable, onToast }) => {
     return () => document.removeEventListener('mousedown', onDocClick);
   }, []);
 
-  const persistNote = (updated: StudyNote, immediate = false) => {
-    setNotes((prev) =>
-      prev
-        .map((n) => (n.id === updated.id ? updated : n))
-        .sort((a, b) => (a.pinned !== b.pinned ? (a.pinned ? -1 : 1) : b.updatedAt - a.updatedAt))
-    );
+  const persistNote = useCallback((updated: StudyNote, immediate = false, resort = false) => {
+    activeNoteRef.current = updated;
+    setNotes((prev) => {
+      const mapped = prev.map((n) => (n.id === updated.id ? updated : n));
+      if (!resort) return mapped;
+      return mapped.sort((a, b) => (a.pinned !== b.pinned ? (a.pinned ? -1 : 1) : b.updatedAt - a.updatedAt));
+    });
     if (immediate) {
+      if (saveTimerRef.current) {
+        window.clearTimeout(saveTimerRef.current);
+        saveTimerRef.current = null;
+      }
+      pendingNoteRef.current = null;
       void putNote(updated);
       return;
     }
+    pendingNoteRef.current = updated;
     if (saveTimerRef.current) window.clearTimeout(saveTimerRef.current);
     saveTimerRef.current = window.setTimeout(() => {
-      void putNote(updated);
-    }, 220);
-  };
+      saveTimerRef.current = null;
+      if (pendingNoteRef.current) {
+        const toSave = pendingNoteRef.current;
+        pendingNoteRef.current = null;
+        void putNote(toSave);
+      }
+    }, 350);
+  }, []);
 
   const activeNote = useMemo(
     () => notes.find((n) => n.id === activeNoteId) || null,
@@ -259,10 +291,14 @@ export const NotesView: React.FC<NotesViewProps> = ({ timetable, onToast }) => {
         size: payload.size,
         points: payload.points,
       };
-      setUndoStack((prev) => [
-        ...prev.slice(-29),
-        { pageId: payload.pageId, prevStrokes: targetPage.strokes, prevShapes: targetPage.shapes || [] },
-      ]);
+      setUndoStack((prev) => {
+        const next = [
+          ...prev.slice(-29),
+          { pageId: payload.pageId, prevStrokes: targetPage.strokes, prevShapes: targetPage.shapes || [] },
+        ];
+        undoStackRef.current = next;
+        return next;
+      });
       const updated: StudyNote = {
         ...current,
         pages: current.pages.map((p) =>
@@ -270,13 +306,8 @@ export const NotesView: React.FC<NotesViewProps> = ({ timetable, onToast }) => {
         ),
         updatedAt: Date.now(),
       };
-      activeNoteRef.current = updated;
-      setNotes((prev) =>
-        prev
-          .map((n) => (n.id === updated.id ? updated : n))
-          .sort((a, b) => (a.pinned !== b.pinned ? (a.pinned ? -1 : 1) : b.updatedAt - a.updatedAt))
-      );
-      void putNote(updated);
+      // Debounce IndexedDB writes so lifting the stylus never stalls the UI thread!
+      persistNote(updated, false, false);
 
       // Zero-blink wet -> dry handoff: wait 2 animation frames after React paints dry stroke
       requestAnimationFrame(() => {
@@ -324,11 +355,8 @@ export const NotesView: React.FC<NotesViewProps> = ({ timetable, onToast }) => {
         ),
         updatedAt: Date.now(),
       };
-      activeNoteRef.current = updated;
-      setNotes((prev) =>
-        prev.map((n) => (n.id === updated.id ? updated : n))
-      );
-      void putNote(updated);
+      // Debounce IndexedDB write while dragging the S Pen eraser!
+      persistNote(updated, false, false);
     };
 
     void Promise.all([
@@ -628,123 +656,209 @@ export const NotesView: React.FC<NotesViewProps> = ({ timetable, onToast }) => {
       updatedAt: Date.now(),
     };
     persistNote(updated, true);
-    setUndoStack((prev) => prev.filter((u) => u.pageId !== pageId));
+    setUndoStack((prev) => {
+      const next = prev.filter((u) => u.pageId !== pageId);
+      undoStackRef.current = next;
+      return next;
+    });
     onToast('Removed A4 page');
   };
 
-  const handleAddStroke = (pageId: string, stroke: InkStroke) => {
-    if (!activeNote) return;
-    pushUndo(pageId);
-    persistNote(
-      {
-        ...activeNote,
-        pages: activeNote.pages.map((p) =>
-          p.id === pageId ? { ...p, strokes: [...p.strokes, stroke] } : p
-        ),
-        updatedAt: Date.now(),
-      },
-      true
-    );
-  };
+  const pushUndoForRef = useCallback((pageId: string) => {
+    const current = activeNoteRef.current;
+    const target = current?.pages.find((p) => p.id === pageId);
+    if (!target) return;
+    const next = [
+      ...undoStackRef.current.slice(-29),
+      { pageId, prevStrokes: target.strokes, prevShapes: target.shapes || [] },
+    ];
+    undoStackRef.current = next;
+    setUndoStack(next);
+  }, []);
 
-  const handleAddShape = (pageId: string, shape: NoteShape) => {
-    if (!activeNote) return;
-    pushUndo(pageId);
-    persistNote(
-      {
-        ...activeNote,
-        pages: activeNote.pages.map((p) =>
-          p.id === pageId ? { ...p, shapes: [...(p.shapes || []), shape] } : p
-        ),
-        updatedAt: Date.now(),
-      },
-      true
-    );
-  };
+  const handleFocusPage = useCallback((pageId: string) => {
+    setActivePageId(pageId);
+  }, []);
 
-  const handleEraseItems = (pageId: string, strokeIds: string[], shapeIds: string[]) => {
-    if (!activeNote || (strokeIds.length === 0 && shapeIds.length === 0)) return;
-    pushUndo(pageId);
-    const stSet = new Set(strokeIds);
-    const shSet = new Set(shapeIds);
-    persistNote(
-      {
-        ...activeNote,
-        pages: activeNote.pages.map((p) =>
-          p.id === pageId
-            ? {
-                ...p,
-                strokes: p.strokes.filter((s) => !stSet.has(s.id)),
-                shapes: (p.shapes || []).filter((sh) => !shSet.has(sh.id)),
-              }
-            : p
-        ),
-        updatedAt: Date.now(),
-      },
-      true
-    );
-  };
+  const handleTitleChange = useCallback(
+    (title: string) => {
+      const current = activeNoteRef.current;
+      if (!current) return;
+      persistNote({ ...current, title, updatedAt: Date.now() }, false, false);
+    },
+    [persistNote]
+  );
 
-  const handleTransformItems = (
-    pageId: string,
-    strokeIds: string[],
-    shapeIds: string[],
-    tf: LassoTransform
-  ) => {
-    if (!activeNote) return;
-    pushUndo(pageId);
-    const stSet = new Set(strokeIds);
-    const shSet = new Set(shapeIds);
-    const cos = Math.cos(tf.angle);
-    const sin = Math.sin(tf.angle);
-    const applyPt = (x: number, y: number) => {
-      const vx = (x - tf.cx) * tf.scale;
-      const vy = (y - tf.cy) * tf.scale;
-      return {
-        x: tf.cx + (vx * cos - vy * sin) + tf.dx,
-        y: tf.cy + (vx * sin + vy * cos) + tf.dy,
+  const handleHtmlChange = useCallback(
+    (pageId: string, html: string) => {
+      const current = activeNoteRef.current;
+      if (!current) return;
+      persistNote(
+        {
+          ...current,
+          pages: current.pages.map((p) => (p.id === pageId ? { ...p, html } : p)),
+          updatedAt: Date.now(),
+        },
+        false,
+        false
+      );
+    },
+    [persistNote]
+  );
+
+  const handleAddStroke = useCallback(
+    (pageId: string, stroke: InkStroke) => {
+      const current = activeNoteRef.current;
+      if (!current) return;
+      pushUndoForRef(pageId);
+      persistNote(
+        {
+          ...current,
+          pages: current.pages.map((p) =>
+            p.id === pageId ? { ...p, strokes: [...p.strokes, stroke] } : p
+          ),
+          updatedAt: Date.now(),
+        },
+        false,
+        false
+      );
+    },
+    [persistNote, pushUndoForRef]
+  );
+
+  const handleAddShape = useCallback(
+    (pageId: string, shape: NoteShape) => {
+      const current = activeNoteRef.current;
+      if (!current) return;
+      pushUndoForRef(pageId);
+      persistNote(
+        {
+          ...current,
+          pages: current.pages.map((p) =>
+            p.id === pageId ? { ...p, shapes: [...(p.shapes || []), shape] } : p
+          ),
+          updatedAt: Date.now(),
+        },
+        false,
+        false
+      );
+    },
+    [persistNote, pushUndoForRef]
+  );
+
+  const handleEraseItems = useCallback(
+    (pageId: string, strokeIds: string[], shapeIds: string[]) => {
+      const current = activeNoteRef.current;
+      if (!current || (strokeIds.length === 0 && shapeIds.length === 0)) return;
+      pushUndoForRef(pageId);
+      const stSet = new Set(strokeIds);
+      const shSet = new Set(shapeIds);
+      persistNote(
+        {
+          ...current,
+          pages: current.pages.map((p) =>
+            p.id === pageId
+              ? {
+                  ...p,
+                  strokes: p.strokes.filter((s) => !stSet.has(s.id)),
+                  shapes: (p.shapes || []).filter((sh) => !shSet.has(sh.id)),
+                }
+              : p
+          ),
+          updatedAt: Date.now(),
+        },
+        false,
+        false
+      );
+    },
+    [persistNote, pushUndoForRef]
+  );
+
+  const handleTransformItems = useCallback(
+    (pageId: string, strokeIds: string[], shapeIds: string[], tf: LassoTransform) => {
+      const current = activeNoteRef.current;
+      if (!current) return;
+      pushUndoForRef(pageId);
+      const stSet = new Set(strokeIds);
+      const shSet = new Set(shapeIds);
+      const cos = Math.cos(tf.angle);
+      const sin = Math.sin(tf.angle);
+      const applyPt = (x: number, y: number) => {
+        const vx = (x - tf.cx) * tf.scale;
+        const vy = (y - tf.cy) * tf.scale;
+        return {
+          x: tf.cx + (vx * cos - vy * sin) + tf.dx,
+          y: tf.cy + (vx * sin + vy * cos) + tf.dy,
+        };
       };
-    };
 
-    persistNote(
-      {
-        ...activeNote,
-        pages: activeNote.pages.map((p) => {
-          if (p.id !== pageId) return p;
-          return {
-            ...p,
-            strokes: p.strokes.map((s) =>
-              stSet.has(s.id)
-                ? {
-                    ...s,
-                    size: Math.max(1.5, Math.min(24, s.size * tf.scale)),
-                    points: s.points.map((pt) => {
-                      const next = applyPt(pt.x, pt.y);
-                      return { ...pt, x: next.x, y: next.y };
-                    }),
-                  }
-                : s
-            ),
-            shapes: (p.shapes || []).map((sh) => {
-              if (!shSet.has(sh.id)) return sh;
-              const p1 = applyPt(sh.x1, sh.y1);
-              const p2 = applyPt(sh.x2, sh.y2);
-              return {
-                ...sh,
-                size: Math.max(1.5, Math.min(24, sh.size * tf.scale)),
-                x1: p1.x,
-                y1: p1.y,
-                x2: p2.x,
-                y2: p2.y,
-              };
-            }),
-          };
-        }),
+      persistNote(
+        {
+          ...current,
+          pages: current.pages.map((p) => {
+            if (p.id !== pageId) return p;
+            return {
+              ...p,
+              strokes: p.strokes.map((s) =>
+                stSet.has(s.id)
+                  ? {
+                      ...s,
+                      size: Math.max(1.5, Math.min(24, s.size * tf.scale)),
+                      points: s.points.map((pt) => {
+                        const next = applyPt(pt.x, pt.y);
+                        return { ...pt, x: next.x, y: next.y };
+                      }),
+                    }
+                  : s
+              ),
+              shapes: (p.shapes || []).map((sh) => {
+                if (!shSet.has(sh.id)) return sh;
+                const p1 = applyPt(sh.x1, sh.y1);
+                const p2 = applyPt(sh.x2, sh.y2);
+                return {
+                  ...sh,
+                  size: Math.max(1.5, Math.min(24, sh.size * tf.scale)),
+                  x1: p1.x,
+                  y1: p1.y,
+                  x2: p2.x,
+                  y2: p2.y,
+                };
+              }),
+            };
+          }),
+          updatedAt: Date.now(),
+        },
+        false,
+        false
+      );
+    },
+    [persistNote, pushUndoForRef]
+  );
+
+  const handleDeletePageStable = useCallback(
+    (pageId: string) => {
+      const current = activeNoteRef.current;
+      if (!current || current.pages.length <= 1) return;
+      const updated: StudyNote = {
+        ...current,
+        pages: current.pages.filter((p) => p.id !== pageId),
         updatedAt: Date.now(),
-      },
-      true
-    );
-  };
+      };
+      persistNote(updated, true);
+      setUndoStack((prev) => {
+        const next = prev.filter((u) => u.pageId !== pageId);
+        undoStackRef.current = next;
+        return next;
+      });
+      onToastRef.current('Removed A4 page');
+    },
+    [persistNote]
+  );
+
+  const handleAutoEnableStylusOnlyStable = useCallback(() => {
+    updateStylusOnlyRef.current(true);
+    onToastRef.current('Stylus detected! Only stylus draws — fingers scroll & zoom.');
+  }, []);
 
   // Two-finger pinch-zoom gesture (non-passive native listener so scrolling stays smooth
   // and 2-finger pinch zooms the A4 sheet cleanly without passive event warnings)
@@ -810,43 +924,53 @@ export const NotesView: React.FC<NotesViewProps> = ({ timetable, onToast }) => {
     onToast(`Stamped ${emoji} — drag it anywhere on the page!`);
   };
 
-  const handleUpdateSticker = (pageId: string, stickerId: string, x: number, y: number) => {
-    if (!activeNote) return;
-    persistNote(
-      {
-        ...activeNote,
-        pages: activeNote.pages.map((p) =>
-          p.id === pageId
-            ? {
-                ...p,
-                stickers: (p.stickers || []).map((st) =>
-                  st.id === stickerId ? { ...st, x, y } : st
-                ),
-              }
-            : p
-        ),
-        updatedAt: Date.now(),
-      },
-      true
-    );
-  };
+  const handleUpdateSticker = useCallback(
+    (pageId: string, stickerId: string, x: number, y: number) => {
+      const current = activeNoteRef.current;
+      if (!current) return;
+      persistNote(
+        {
+          ...current,
+          pages: current.pages.map((p) =>
+            p.id === pageId
+              ? {
+                  ...p,
+                  stickers: (p.stickers || []).map((st) =>
+                    st.id === stickerId ? { ...st, x, y } : st
+                  ),
+                }
+              : p
+          ),
+          updatedAt: Date.now(),
+        },
+        false,
+        false
+      );
+    },
+    [persistNote]
+  );
 
-  const handleDeleteSticker = (pageId: string, stickerId: string) => {
-    if (!activeNote) return;
-    persistNote(
-      {
-        ...activeNote,
-        pages: activeNote.pages.map((p) =>
-          p.id === pageId
-            ? { ...p, stickers: (p.stickers || []).filter((st) => st.id !== stickerId) }
-            : p
-        ),
-        updatedAt: Date.now(),
-      },
-      true
-    );
-    onToast('Removed sticker');
-  };
+  const handleDeleteSticker = useCallback(
+    (pageId: string, stickerId: string) => {
+      const current = activeNoteRef.current;
+      if (!current) return;
+      persistNote(
+        {
+          ...current,
+          pages: current.pages.map((p) =>
+            p.id === pageId
+              ? { ...p, stickers: (p.stickers || []).filter((st) => st.id !== stickerId) }
+              : p
+          ),
+          updatedAt: Date.now(),
+        },
+        false,
+        false
+      );
+      onToastRef.current('Removed sticker');
+    },
+    [persistNote]
+  );
 
   const handleUndoInk = () => {
     if (!activeNote || undoStack.length === 0) {
@@ -1595,8 +1719,8 @@ export const NotesView: React.FC<NotesViewProps> = ({ timetable, onToast }) => {
             <div
               className="a4-zoom-stage"
               style={{
-                width: zoom > 1 ? `${Math.round(zoom * 100)}%` : '100%',
-                transform: zoom < 1 ? `scale(${zoom})` : 'none',
+                transform: zoom !== 1 ? `scale(${zoom})` : 'none',
+                transformOrigin: zoom > 1 ? 'top left' : 'top center',
               }}
             >
               {activeNote.pages.map((page, idx) => (
@@ -1613,28 +1737,17 @@ export const NotesView: React.FC<NotesViewProps> = ({ timetable, onToast }) => {
                   inkColor={inkColor}
                   inkSize={inkSize}
                   palmReject={palmReject}
-                  onFocusPage={() => setActivePageId(page.id)}
-                  onTitleChange={(title) =>
-                    persistNote({ ...activeNote, title, updatedAt: Date.now() })
-                  }
-                  onHtmlChange={(html) =>
-                    persistNote({
-                      ...activeNote,
-                      pages: activeNote.pages.map((p) => (p.id === page.id ? { ...p, html } : p)),
-                      updatedAt: Date.now(),
-                    })
-                  }
-                  onAddStroke={(stroke) => handleAddStroke(page.id, stroke)}
-                  onAddShape={(shape) => handleAddShape(page.id, shape)}
-                  onEraseItems={(sIds, shIds) => handleEraseItems(page.id, sIds, shIds)}
-                  onTransformItems={(sIds, shIds, tf) => handleTransformItems(page.id, sIds, shIds, tf)}
-                  onUpdateSticker={(id, x, y) => handleUpdateSticker(page.id, id, x, y)}
-                  onDeleteSticker={(id) => handleDeleteSticker(page.id, id)}
-                  onDeletePage={() => handleDeletePage(page.id)}
-                  onAutoEnableStylusOnly={() => {
-                    updateStylusOnly(true);
-                    onToast('Stylus detected! Only stylus draws — fingers scroll & zoom.');
-                  }}
+                  onFocusPage={handleFocusPage}
+                  onTitleChange={handleTitleChange}
+                  onHtmlChange={handleHtmlChange}
+                  onAddStroke={handleAddStroke}
+                  onAddShape={handleAddShape}
+                  onEraseItems={handleEraseItems}
+                  onTransformItems={handleTransformItems}
+                  onUpdateSticker={handleUpdateSticker}
+                  onDeleteSticker={handleDeleteSticker}
+                  onDeletePage={handleDeletePageStable}
+                  onAutoEnableStylusOnly={handleAutoEnableStylusOnlyStable}
                   onToast={onToast}
                 />
               ))}
@@ -1868,3 +1981,5 @@ export const NotesView: React.FC<NotesViewProps> = ({ timetable, onToast }) => {
     </div>
   );
 };
+
+export const NotesView = React.memo(NotesViewComponent);
