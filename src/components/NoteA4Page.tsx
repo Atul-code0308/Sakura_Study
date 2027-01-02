@@ -922,23 +922,28 @@ const NoteA4PageComponent: React.FC<NoteA4PageProps> = ({
       </div>
 
       <div
-        className="a4-body-wrap"
+        className={`a4-body-wrap ${page.bgImage ? 'pdf-body' : ''}`}
         data-a4-body={page.id}
         ref={wrapRef}
+        style={page.bgImage && page.bgAspect ? { aspectRatio: String(page.bgAspect) } : undefined}
         onClick={() => setActiveStickerId(null)}
       >
         {page.bgImage && (
           <img
             src={page.bgImage}
             alt={`PDF page ${pageIndex + 1}`}
+            draggable={false}
+            onLoad={() => {
+              scheduleDryRedraw();
+              scheduleWetRedraw();
+            }}
             style={{
-              position: 'absolute',
-              inset: 0,
+              display: 'block',
               width: '100%',
-              height: '100%',
-              objectFit: 'contain',
+              height: 'auto',
               pointerEvents: 'none',
               userSelect: 'none',
+              position: 'relative',
               zIndex: 0,
               background: '#FFFFFF',
             }}
@@ -958,7 +963,11 @@ const NoteA4PageComponent: React.FC<NoteA4PageProps> = ({
               : 'Continue writing on this fresh A4 sheet…'
           }
           className={`a4-editable ${paperClass}`}
-          style={{ position: 'relative', zIndex: 1, background: page.bgImage ? 'transparent' : undefined }}
+          style={
+            page.bgImage
+              ? { position: 'absolute', inset: 0, zIndex: 1, background: 'transparent' }
+              : { position: 'relative', zIndex: 1 }
+          }
           onFocus={() => onFocusPage(page.id)}
           onInput={(e) => onHtmlChange(page.id, e.currentTarget.innerHTML)}
         />

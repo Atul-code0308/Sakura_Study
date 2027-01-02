@@ -119,9 +119,15 @@ const NotesViewComponent: React.FC<NotesViewProps> = ({ timetable, onToast }) =>
   const [activePageId, setActivePageId] = useState<string | null>(null);
   const [undoStack, setUndoStack] = useState<UndoEntry[]>([]);
   const [zoom, setZoom] = useState(1);
+  const [stageSize, setStageSize] = useState<{ w: number; h: number }>({ w: 0, h: 0 });
   const zoomRef = useRef(1);
+  const liveZoomRef = useRef(1);
   const pinchRef = useRef<{ dist: number; startZoom: number } | null>(null);
+  const pinchRafRef = useRef<number | null>(null);
   const viewportRef = useRef<HTMLDivElement | null>(null);
+  const spacerRef = useRef<HTMLDivElement | null>(null);
+  const stageRef = useRef<HTMLDivElement | null>(null);
+  const naturalSizeRef = useRef<{ w: number; h: number }>({ w: 0, h: 0 });
   const activeNoteRef = useRef<StudyNote | null>(null);
   const nativePageIdRef = useRef<string | null>(null);
   const nativeRafRef = useRef<number | null>(null);
@@ -406,9 +412,9 @@ const NotesViewComponent: React.FC<NotesViewProps> = ({ timetable, onToast }) =>
       const vpRect = viewportRef.current?.getBoundingClientRect();
 
       const minClipLeft = Math.max(contentRect.left, vpRect ? vpRect.left : 0);
-      const minClipTop = Math.max(contentRect.top, toolbarBottom, vpRect ? vpRect.top : 0);
+      const minClipTop = Math.max(contentRect.top, toolbarBottom);
       const maxClipRight = Math.min(contentRect.right, vpRect ? vpRect.right : window.innerWidth);
-      const maxClipBottom = Math.min(contentRect.bottom, vpRect ? vpRect.bottom : window.innerHeight);
+      const maxClipBottom = contentRect.bottom;
 
       let best: { el: HTMLElement; pageId: string; visibleH: number; pageRect: DOMRect; clip: [number, number, number, number] } | null = null;
       for (const el of candidates) {
@@ -582,8 +588,9 @@ const NotesViewComponent: React.FC<NotesViewProps> = ({ timetable, onToast }) =>
       setActiveNoteId(pdfNote.id);
       setActivePageId(pdfNote.pages[0]?.id || null);
       setUndoStack([]);
-      setToolMode('pen');
-      onToast(`Imported ${pdfNote.pages.length} PDF page${pdfNote.pages.length === 1 ? '' : 's'} — ready to annotate!`);
+      setZoom(1);
+      setToolMode('type');
+      onToast(`Imported ${pdfNote.pages.length} PDF page${pdfNote.pages.length === 1 ? '' : 's'} — swipe to scroll, or pick Mode → Pen to write!`);
     } catch {
       onToast('Could not open that PDF file');
     } finally {
@@ -610,7 +617,8 @@ const NotesViewComponent: React.FC<NotesViewProps> = ({ timetable, onToast }) =>
     setActiveNoteId(note.id);
     setActivePageId(note.pages[0]?.id || null);
     setUndoStack([]);
-    setToolMode(note.isPdf ? 'pen' : 'type');
+    setZoom(1);
+    setToolMode('type');
     setOpenDropdown(null);
   };
 
@@ -860,17 +868,52 @@ const NotesViewComponent: React.FC<NotesViewProps> = ({ timetable, onToast }) =>
     onToastRef.current('Stylus detected! Only stylus draws — fingers scroll & zoom.');
   }, []);
 
-  // Two-finger pinch-zoom gesture (non-passive native listener so scrolling stays smooth
-  // and 2-finger pinch zooms the A4 sheet cleanly without passive event warnings)
+  // Track untransformed stage size (offsetWidth/offsetHeight ignore CSS transform: scale)
+  // so the zoom spacer box always gives 1:1 horizontal & vertical scrollbars!
+  useEffect(() => {
+    const stage = stageRef.current;
+    if (!stage || !activeNoteId) return;
+    const syncSize = () => {
+      const w = stage.offsetWidth;
+      const h = stage.offsetHeight;
+      if (w > 0 && h > 0) {
+        naturalSizeRef.current = { w, h };
+        setStageSize((prev) => (prev.w === w && prev.h === h ? prev : { w, h }));
+      }
+    };
+    syncSize();
+    const ro = new ResizeObserver(syncSize);
+    ro.observe(stage);
+    return () => ro.disconnect();
+  }, [activeNoteId, activeNote?.pages.length]);
+
+  // Two-finger GPU pinch-zoom: mutates DOM transform directly inside rAF (zero React re-renders
+  // during the pinch!) and commits final zoom to state on touchend.
   useEffect(() => {
     const el = viewportRef.current;
     if (!el) return;
+
+    const applyLiveZoom = (z: number) => {
+      const stage = stageRef.current;
+      const spacer = spacerRef.current;
+      const nat = naturalSizeRef.current;
+      if (stage) {
+        stage.style.width = z !== 1 && nat.w > 0 ? `${nat.w}px` : '100%';
+        stage.style.transformOrigin = z > 1 ? 'top left' : 'top center';
+        stage.style.transform = z !== 1 ? `scale(${z})` : 'none';
+      }
+      if (spacer && nat.w > 0 && nat.h > 0) {
+        spacer.style.width = z > 1 ? `${Math.round(nat.w * z)}px` : '100%';
+        spacer.style.height = z !== 1 ? `${Math.round(nat.h * z)}px` : 'auto';
+      }
+    };
 
     const onTouchStart = (e: TouchEvent) => {
       if (e.touches.length === 2) {
         const dx = e.touches[0].clientX - e.touches[1].clientX;
         const dy = e.touches[0].clientY - e.touches[1].clientY;
         pinchRef.current = { dist: Math.hypot(dx, dy), startZoom: zoomRef.current };
+        liveZoomRef.current = zoomRef.current;
       }
     };
 
@@ -880,13 +923,28 @@ const NotesViewComponent: React.FC<NotesViewProps> = ({ timetable, onToast }) =>
         const dx = e.touches[0].clientX - e.touches[1].clientX;
         const dy = e.touches[0].clientY - e.touches[1].clientY;
         const ratio = Math.hypot(dx, dy) / pinchRef.current.dist;
-        const next = Math.max(0.75, Math.min(2.5, Math.round(pinchRef.current.startZoom * ratio * 20) / 20));
-        setZoom(next);
+        const next = Math.max(0.75, Math.min(2.5, pinchRef.current.startZoom * ratio));
+        liveZoomRef.current = next;
+        if (pinchRafRef.current === null) {
+          pinchRafRef.current = requestAnimationFrame(() => {
+            pinchRafRef.current = null;
+            applyLiveZoom(liveZoomRef.current);
+          });
+        }
       }
     };
 
-    const onTouchEnd = () => {
-      pinchRef.current = null;
+    const onTouchEnd = (e: TouchEvent) => {
+      if (pinchRef.current && e.touches.length < 2) {
+        if (pinchRafRef.current !== null) {
+          cancelAnimationFrame(pinchRafRef.current);
+          pinchRafRef.current = null;
+        }
+        const finalZoom = Math.round(liveZoomRef.current * 20) / 20;
+        pinchRef.current = null;
+        applyLiveZoom(finalZoom);
+        setZoom(finalZoom);
+      }
     };
 
     el.addEventListener('touchstart', onTouchStart, { passive: true });
@@ -898,6 +956,10 @@ const NotesViewComponent: React.FC<NotesViewProps> = ({ timetable, onToast }) =>
       el.removeEventListener('touchmove', onTouchMove);
       el.removeEventListener('touchend', onTouchEnd);
       el.removeEventListener('touchcancel', onTouchEnd);
+      if (pinchRafRef.current !== null) {
+        cancelAnimationFrame(pinchRafRef.current);
+        pinchRafRef.current = null;
+      }
     };
   }, [activeNoteId]);
 
@@ -1717,40 +1779,51 @@ const NotesViewComponent: React.FC<NotesViewProps> = ({ timetable, onToast }) =>
             className="a4-zoom-viewport"
           >
             <div
-              className="a4-zoom-stage"
+              ref={spacerRef}
+              className="a4-zoom-spacer"
               style={{
-                transform: zoom !== 1 ? `scale(${zoom})` : 'none',
-                transformOrigin: zoom > 1 ? 'top left' : 'top center',
+                width: zoom > 1 && stageSize.w > 0 ? `${Math.round(stageSize.w * zoom)}px` : '100%',
+                height: zoom !== 1 && stageSize.h > 0 ? `${Math.round(stageSize.h * zoom)}px` : 'auto',
               }}
             >
-              {activeNote.pages.map((page, idx) => (
-                <NoteA4Page
-                  key={page.id}
-                  noteTitle={activeNote.title}
-                  page={page}
-                  pageIndex={idx}
-                  totalPages={activeNote.pages.length}
-                  paperStyle={activeNote.paper}
-                  darkPaper={activeNote.darkPaper}
-                  toolMode={toolMode}
-                  shapeKind={shapeKind}
-                  inkColor={inkColor}
-                  inkSize={inkSize}
-                  palmReject={palmReject}
-                  onFocusPage={handleFocusPage}
-                  onTitleChange={handleTitleChange}
-                  onHtmlChange={handleHtmlChange}
-                  onAddStroke={handleAddStroke}
-                  onAddShape={handleAddShape}
-                  onEraseItems={handleEraseItems}
-                  onTransformItems={handleTransformItems}
-                  onUpdateSticker={handleUpdateSticker}
-                  onDeleteSticker={handleDeleteSticker}
-                  onDeletePage={handleDeletePageStable}
-                  onAutoEnableStylusOnly={handleAutoEnableStylusOnlyStable}
-                  onToast={onToast}
-                />
-              ))}
+              <div
+                ref={stageRef}
+                className="a4-zoom-stage"
+                style={{
+                  width: zoom !== 1 && stageSize.w > 0 ? `${stageSize.w}px` : '100%',
+                  transform: zoom !== 1 ? `scale(${zoom})` : 'none',
+                  transformOrigin: zoom > 1 ? 'top left' : 'top center',
+                }}
+              >
+                {activeNote.pages.map((page, idx) => (
+                  <NoteA4Page
+                    key={page.id}
+                    noteTitle={activeNote.title}
+                    page={page}
+                    pageIndex={idx}
+                    totalPages={activeNote.pages.length}
+                    paperStyle={activeNote.paper}
+                    darkPaper={activeNote.darkPaper}
+                    toolMode={toolMode}
+                    shapeKind={shapeKind}
+                    inkColor={inkColor}
+                    inkSize={inkSize}
+                    palmReject={palmReject}
+                    onFocusPage={handleFocusPage}
+                    onTitleChange={handleTitleChange}
+                    onHtmlChange={handleHtmlChange}
+                    onAddStroke={handleAddStroke}
+                    onAddShape={handleAddShape}
+                    onEraseItems={handleEraseItems}
+                    onTransformItems={handleTransformItems}
+                    onUpdateSticker={handleUpdateSticker}
+                    onDeleteSticker={handleDeleteSticker}
+                    onDeletePage={handleDeletePageStable}
+                    onAutoEnableStylusOnly={handleAutoEnableStylusOnlyStable}
+                    onToast={onToast}
+                  />
+                ))}
+              </div>
             </div>
           </div>
 

@@ -1274,9 +1274,20 @@ html, body {
   flex-direction: column;
 }
 
+.a4-body-wrap.pdf-body {
+  flex: none;
+  min-height: 0;
+  display: block;
+  background: #FFFFFF;
+}
+
 @media (min-width: 680px) {
   .a4-body-wrap {
     min-height: 760px;
+  }
+
+  .a4-body-wrap.pdf-body {
+    min-height: 0;
   }
 }
 
@@ -1391,16 +1402,19 @@ html, body {
     linear-gradient(to bottom, rgba(255, 179, 198, 0.12) 1px, transparent 1px);
 }
 
-/* Pinch-zoom / pan desk viewport */
+/* Pinch-zoom / pan desk viewport — ONLY scrolls horizontally when zoomed;
+   vertical scroll belongs solely to .app-content (no nested vertical scroll traps!). */
 .a4-zoom-viewport {
   width: 100%;
-  overflow: auto;
+  overflow-x: auto;
+  overflow-y: visible;
   -webkit-overflow-scrolling: touch;
-  overscroll-behavior: contain;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
   padding: 2px;
+}
+
+.a4-zoom-spacer {
+  position: relative;
+  margin: 0 auto;
 }
 
 .a4-zoom-stage {

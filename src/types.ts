@@ -58,6 +58,8 @@ export interface NotePage {
   stickers?: NoteSticker[];
   /** Optional rendered PDF slide background image (data URL) */
   bgImage?: string;
+  /** Natural width/height aspect ratio of bgImage so PDF pages fit edge-to-edge */
+  bgAspect?: number;
 }
 
 export interface StudyNote {

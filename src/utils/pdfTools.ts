@@ -77,7 +77,10 @@ export async function importPdfAsNote(file: File, folder = 'PDF Slides'): Promis
 
   for (let pageNum = 1; pageNum <= pdf.numPages; pageNum++) {
     const pdfPage = await pdf.getPage(pageNum);
-    const viewport = pdfPage.getViewport({ scale: 1.35 });
+    const baseVp = pdfPage.getViewport({ scale: 1 });
+    // Target crisp ~1400px width regardless of PDF internal point size (keeps slides & textbooks sharp + fast!)
+    const targetScale = Math.max(1.0, Math.min(2.2, 1400 / Math.max(1, baseVp.width)));
+    const viewport = pdfPage.getViewport({ scale: targetScale });
     const canvas = document.createElement('canvas');
     canvas.width = Math.round(viewport.width);
     canvas.height = Math.round(viewport.height);
@@ -87,7 +90,8 @@ export async function importPdfAsNote(file: File, folder = 'PDF Slides'): Promis
       ctx.fillRect(0, 0, canvas.width, canvas.height);
       await pdfPage.render({ canvasContext: ctx, viewport, canvas }).promise;
     }
-    const bgImage = canvas.toDataURL('image/jpeg', 0.82);
+    const bgImage = canvas.toDataURL('image/jpeg', 0.84);
+    const bgAspect = viewport.width / Math.max(1, viewport.height);
     pages.push({
       id: `pg-${now}-${pageNum}`,
       html: '',
@@ -95,6 +99,7 @@ export async function importPdfAsNote(file: File, folder = 'PDF Slides'): Promis
       shapes: [],
       stickers: [],
       bgImage,
+      bgAspect,
     });
   }
 
@@ -152,12 +157,23 @@ function wrapText(ctx: CanvasRenderingContext2D, text: string, x: number, y: num
  * into a crisp downloadable A4 PDF file.
  */
 export async function exportNoteToPdf(note: StudyNote): Promise<void> {
-  const pdf = new jsPDF({ orientation: 'portrait', unit: 'pt', format: 'a4' });
-  const pageW = 1240;
-  const pageH = 1754;
+  let pdf: jsPDF | null = null;
 
   for (let i = 0; i < note.pages.length; i++) {
     const page = note.pages[i];
+    const img = page.bgImage ? await loadImage(page.bgImage) : null;
+    const isLandscape = img ? img.width > img.height * 1.05 : false;
+    const pageW = img ? (isLandscape ? 1600 : 1240) : 1240;
+    const pageH = img ? Math.round(pageW / Math.max(0.25, img.width / Math.max(1, img.height))) : 1754;
+    const orientation: 'portrait' | 'landscape' = isLandscape ? 'landscape' : 'portrait';
+    const pdfFormat: [number, number] = img ? [pageW * 0.5, pageH * 0.5] : [595.28, 841.89];
+
+    if (!pdf) {
+      pdf = new jsPDF({ orientation, unit: 'pt', format: pdfFormat });
+    } else {
+      pdf.addPage(pdfFormat, orientation);
+    }
+
     const canvas = document.createElement('canvas');
     canvas.width = pageW;
     canvas.height = pageH;
@@ -165,15 +181,9 @@ export async function exportNoteToPdf(note: StudyNote): Promise<void> {
     ctx.fillStyle = note.darkPaper && !page.bgImage ? '#2B212A' : '#FFFFFF';
     ctx.fillRect(0, 0, pageW, pageH);
 
-    // Draw imported PDF slide background OR paper lines/dots/grid
-    if (page.bgImage) {
-      const img = await loadImage(page.bgImage);
-      if (img) {
-        const scale = Math.min(pageW / img.width, pageH / img.height);
-        const dw = img.width * scale;
-        const dh = img.height * scale;
-        ctx.drawImage(img, (pageW - dw) / 2, (pageH - dh) / 2, dw, dh);
-      }
+    // Draw imported PDF slide background edge-to-edge OR paper lines/dots/grid
+    if (img) {
+      ctx.drawImage(img, 0, 0, pageW, pageH);
     } else if (note.paper === 'lined') {
       ctx.strokeStyle = 'rgba(224, 97, 132, 0.22)';
       ctx.lineWidth = 1.5;
@@ -262,10 +272,10 @@ export async function exportNoteToPdf(note: StudyNote): Promise<void> {
     ctx.fillText(`Sakura Study · Page ${i + 1} of ${note.pages.length}`, 70, pageH - 36);
 
     const imgData = canvas.toDataURL('image/jpeg', 0.88);
-    if (i > 0) pdf.addPage();
     pdf.addImage(imgData, 'JPEG', 0, 0, pdf.internal.pageSize.getWidth(), pdf.internal.pageSize.getHeight());
   }
 
+  if (!pdf) return;
   const safeName = (note.title.trim() || 'sakura-note').replace(/[^a-z0-9-_ ]/gi, '').replace(/\s+/g, '-');
   pdf.save(`${safeName || 'sakura-note'}.pdf`);
 }
