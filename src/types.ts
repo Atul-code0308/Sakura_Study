@@ -56,9 +56,11 @@ export interface NotePage {
   strokes: InkStroke[];
   shapes?: NoteShape[];
   stickers?: NoteSticker[];
-  /** Optional rendered PDF slide background image (data URL) */
+  /** Optional rendered PDF slide background image (data URL, legacy pre-rendered PDFs) */
   bgImage?: string;
-  /** Natural width/height aspect ratio of bgImage so PDF pages fit edge-to-edge */
+  /** 1-indexed PDF page number when rendered on-demand from IndexedDB raw pdf_blobs store */
+  pdfPageNum?: number;
+  /** Natural width/height aspect ratio of bgImage/pdfPage so PDF pages fit edge-to-edge */
   bgAspect?: number;
 }
 
@@ -72,6 +74,10 @@ export interface StudyNote {
   darkPaper?: boolean;
   linkedSubject?: string;
   isPdf?: boolean;
+  /** True when the original raw PDF binary is stored in IndexedDB pdf_blobs (lazy on-demand!) */
+  hasPdfBlob?: boolean;
+  /** Cached total page count for fast library display */
+  pdfPageCount?: number;
   memos?: NoteVoiceMemo[];
   pages: NotePage[];
   createdAt: number;

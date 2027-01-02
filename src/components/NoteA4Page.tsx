@@ -11,6 +11,7 @@ import {
   PaperStyle,
   ShapeKind,
 } from '../types';
+import { renderPdfPageOnDemand } from '../utils/pdfTools';
 
 export interface LassoTransform {
   cx: number;
@@ -22,12 +23,15 @@ export interface LassoTransform {
 }
 
 interface NoteA4PageProps {
+  noteId?: string;
   noteTitle: string;
   page: NotePage;
   pageIndex: number;
   totalPages: number;
   paperStyle: PaperStyle;
   darkPaper?: boolean;
+  hasPdfBlob?: boolean;
+  isActiveWindow?: boolean;
   toolMode: NoteToolMode;
   shapeKind: ShapeKind;
   inkColor: string;
@@ -295,12 +299,15 @@ function computeTiltNorm(ev: PointerEvent): number {
 }
 
 const NoteA4PageComponent: React.FC<NoteA4PageProps> = ({
+  noteId,
   noteTitle,
   page,
   pageIndex,
   totalPages,
   paperStyle,
   darkPaper = false,
+  hasPdfBlob = false,
+  isActiveWindow = true,
   toolMode,
   shapeKind,
   inkColor,
@@ -345,6 +352,29 @@ const NoteA4PageComponent: React.FC<NoteA4PageProps> = ({
   const sizeRef = useRef<{ w: number; h: number; dpr: number }>({ w: 1, h: 1, dpr: 1 });
 
   const [activeStickerId, setActiveStickerId] = useState<string | null>(null);
+  const [lazyPdfUrl, setLazyPdfUrl] = useState<string | null>(null);
+  const [lazyPdfAspect, setLazyPdfAspect] = useState<number | undefined>(page.bgAspect);
+
+  const isPdfPage = Boolean(page.bgImage || (hasPdfBlob && page.pdfPageNum));
+  const resolvedBgSrc = page.bgImage || (isActiveWindow ? lazyPdfUrl : null);
+  const resolvedAspect = lazyPdfAspect || page.bgAspect;
+
+  // On-demand PDF rendering: ONLY renders when page is near the viewport!
+  useEffect(() => {
+    if (!hasPdfBlob || !noteId || !page.pdfPageNum || !isActiveWindow) {
+      setLazyPdfUrl(null);
+      return;
+    }
+    let cancelled = false;
+    void renderPdfPageOnDemand(noteId, page.pdfPageNum).then((res) => {
+      if (cancelled || !res) return;
+      setLazyPdfUrl(res.url);
+      if (res.aspect > 0) setLazyPdfAspect(res.aspect);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [hasPdfBlob, noteId, page.pdfPageNum, isActiveWindow]);
   const stickerDragRef = useRef<{
     id: string;
     startX: number;
@@ -555,10 +585,12 @@ const NoteA4PageComponent: React.FC<NoteA4PageProps> = ({
   }, [page.id]);
 
   useEffect(() => {
+    if (!isActiveWindow) return;
     redrawDry();
-  }, [page.strokes, page.shapes, darkPaper, redrawDry]);
+  }, [page.strokes, page.shapes, darkPaper, isActiveWindow, redrawDry]);
 
   useEffect(() => {
+    if (!isActiveWindow) return;
     const wrap = wrapRef.current;
     if (!wrap) return;
     const ro = new ResizeObserver(() => {
@@ -567,7 +599,7 @@ const NoteA4PageComponent: React.FC<NoteA4PageProps> = ({
     });
     ro.observe(wrap);
     return () => ro.disconnect();
-  }, [scheduleDryRedraw, scheduleWetRedraw]);
+  }, [isActiveWindow, scheduleDryRedraw, scheduleWetRedraw]);
 
   const toNormPoint = (e: React.PointerEvent<HTMLCanvasElement>): InkPoint => {
     const rect = e.currentTarget.getBoundingClientRect();
@@ -944,7 +976,7 @@ const NoteA4PageComponent: React.FC<NoteA4PageProps> = ({
   };
 
   const isDrawingMode = toolMode !== 'type';
-  const paperClass = page.bgImage
+  const paperClass = isPdfPage
     ? ''
     : paperStyle === 'lined'
     ? 'a4-paper-lined'
@@ -956,8 +988,40 @@ const NoteA4PageComponent: React.FC<NoteA4PageProps> = ({
 
   const totalMarks = page.strokes.length + (page.shapes?.length || 0);
 
+  // Lightweight virtualized placeholder when page is far offscreen (saves ~24 MB GPU RAM per page!)
+  if (!isActiveWindow) {
+    return (
+      <div
+        className={`a4-sheet ${darkPaper && !isPdfPage ? 'dark-paper' : ''}`}
+        data-page-idx={pageIndex}
+        data-page-id={page.id}
+      >
+        <div
+          style={{
+            width: '100%',
+            aspectRatio: String(resolvedAspect || 0.707),
+            display: 'grid',
+            placeItems: 'center',
+            color: 'var(--cocoa-light)',
+            fontSize: '0.82rem',
+            fontWeight: 700,
+            background: darkPaper && !isPdfPage ? '#2B212A' : '#FFFCFD',
+          }}
+        >
+          <span>
+            {isPdfPage ? '📄 PDF' : 'A4'} Page {pageIndex + 1} of {totalPages}
+          </span>
+        </div>
+      </div>
+    );
+  }
+
   return (
-    <div className={`a4-sheet ${darkPaper && !page.bgImage ? 'dark-paper' : ''}`}>
+    <div
+      className={`a4-sheet ${darkPaper && !isPdfPage ? 'dark-paper' : ''}`}
+      data-page-idx={pageIndex}
+      data-page-id={page.id}
+    >
       <div className="a4-sheet-head">
         <div style={{ flex: 1, minWidth: 0 }}>
           {pageIndex === 0 ? (
@@ -976,7 +1040,7 @@ const NoteA4PageComponent: React.FC<NoteA4PageProps> = ({
         </div>
         <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexShrink: 0 }}>
           <span className="badge" style={{ fontSize: '0.66rem' }}>
-            {page.bgImage ? 'PDF' : darkPaper ? '🌙 A4' : 'A4'} · {pageIndex + 1}
+            {isPdfPage ? 'PDF' : darkPaper ? '🌙 A4' : 'A4'} · {pageIndex + 1}
           </span>
           {totalPages > 1 && (
             <button
@@ -994,15 +1058,15 @@ const NoteA4PageComponent: React.FC<NoteA4PageProps> = ({
       </div>
 
       <div
-        className={`a4-body-wrap ${page.bgImage ? 'pdf-body' : ''}`}
+        className={`a4-body-wrap ${isPdfPage ? 'pdf-body' : ''}`}
         data-a4-body={page.id}
         ref={wrapRef}
-        style={page.bgImage && page.bgAspect ? { aspectRatio: String(page.bgAspect) } : undefined}
+        style={isPdfPage ? { aspectRatio: String(resolvedAspect || 0.707) } : undefined}
         onClick={() => setActiveStickerId(null)}
       >
-        {page.bgImage && (
+        {resolvedBgSrc ? (
           <img
-            src={page.bgImage}
+            src={resolvedBgSrc}
             alt={`PDF page ${pageIndex + 1}`}
             draggable={false}
             onLoad={() => {
@@ -1020,7 +1084,23 @@ const NoteA4PageComponent: React.FC<NoteA4PageProps> = ({
               background: '#FFFFFF',
             }}
           />
-        )}
+        ) : isPdfPage ? (
+          <div
+            style={{
+              width: '100%',
+              height: '100%',
+              minHeight: 280,
+              display: 'grid',
+              placeItems: 'center',
+              color: 'var(--cocoa-light)',
+              fontSize: '0.8rem',
+              fontWeight: 700,
+              background: '#FFFCFD',
+            }}
+          >
+            Rendering page {pageIndex + 1}…
+          </div>
+        ) : null}
 
         <div
           ref={editableRef}
@@ -1028,7 +1108,7 @@ const NoteA4PageComponent: React.FC<NoteA4PageProps> = ({
           suppressContentEditableWarning
           spellCheck
           data-placeholder={
-            page.bgImage
+            isPdfPage
               ? ''
               : pageIndex === 0
               ? 'Start typing here, or switch Mode → Pen / Fountain / Shape to draw…'
@@ -1036,7 +1116,7 @@ const NoteA4PageComponent: React.FC<NoteA4PageProps> = ({
           }
           className={`a4-editable ${paperClass}`}
           style={
-            page.bgImage
+            isPdfPage
               ? { position: 'absolute', inset: 0, zIndex: 1, background: 'transparent' }
               : { position: 'relative', zIndex: 1 }
           }

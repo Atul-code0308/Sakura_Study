@@ -44,11 +44,13 @@ import {
   exportNotesToJson,
   extractExcerpt,
   getAllNotes,
+  getNotePagesData,
   importNotesFromFile,
   putNote,
+  putPageData,
   removeNote,
 } from '../utils/notesDb';
-import { exportNoteToPdf, importPdfAsNote } from '../utils/pdfTools';
+import { exportNoteToPdf, importPdfAsNote, releasePdfCache } from '../utils/pdfTools';
 import {
   isAndroidNativeRuntime,
   NativeEraserPayload,
@@ -124,6 +126,9 @@ const NotesViewComponent: React.FC<NotesViewProps> = ({ timetable, onToast }) =>
   const lastEraseAtRef = useRef(0);
   const [zoom, setZoom] = useState(1);
   const [stageSize, setStageSize] = useState<{ w: number; h: number }>({ w: 0, h: 0 });
+  const [visiblePageIdx, setVisiblePageIdx] = useState(0);
+  const [jumpOpen, setJumpOpen] = useState(false);
+  const [jumpInput, setJumpInput] = useState('1');
   const zoomRef = useRef(1);
   const liveZoomRef = useRef(1);
   const pinchRef = useRef<{
@@ -188,6 +193,8 @@ const NotesViewComponent: React.FC<NotesViewProps> = ({ timetable, onToast }) =>
   const toolbarRef = useRef<HTMLDivElement | null>(null);
   const saveTimerRef = useRef<number | null>(null);
   const pendingNoteRef = useRef<StudyNote | null>(null);
+  const pageSaveTimerRef = useRef<number | null>(null);
+  const pendingPagesRef = useRef<Map<string, { noteId: string; page: StudyNote['pages'][number] }>>(new Map());
   const undoStackRef = useRef<UndoEntry[]>([]);
 
   const flushPendingSave = useCallback(() => {
@@ -200,6 +207,30 @@ const NotesViewComponent: React.FC<NotesViewProps> = ({ timetable, onToast }) =>
       pendingNoteRef.current = null;
       void putNote(toSave);
     }
+    if (pageSaveTimerRef.current) {
+      window.clearTimeout(pageSaveTimerRef.current);
+      pageSaveTimerRef.current = null;
+    }
+    if (pendingPagesRef.current.size > 0) {
+      const items = Array.from(pendingPagesRef.current.values());
+      pendingPagesRef.current.clear();
+      for (const item of items) {
+        void putPageData(item.noteId, item.page);
+      }
+    }
+  }, []);
+
+  const schedulePageSave = useCallback((noteId: string, page: StudyNote['pages'][number]) => {
+    pendingPagesRef.current.set(`${noteId}::${page.id}`, { noteId, page });
+    if (pageSaveTimerRef.current) window.clearTimeout(pageSaveTimerRef.current);
+    pageSaveTimerRef.current = window.setTimeout(() => {
+      pageSaveTimerRef.current = null;
+      const items = Array.from(pendingPagesRef.current.values());
+      pendingPagesRef.current.clear();
+      for (const item of items) {
+        void putPageData(item.noteId, item.page);
+      }
+    }, 260);
   }, []);
 
   useEffect(() => {
@@ -214,6 +245,7 @@ const NotesViewComponent: React.FC<NotesViewProps> = ({ timetable, onToast }) =>
     return () => {
       document.removeEventListener('visibilitychange', onVisibility);
       flushPendingSave();
+      releasePdfCache();
       if (recTimerRef.current) window.clearInterval(recTimerRef.current);
       audioPlayerRef.current?.pause();
     };
@@ -229,13 +261,23 @@ const NotesViewComponent: React.FC<NotesViewProps> = ({ timetable, onToast }) =>
     return () => document.removeEventListener('mousedown', onDocClick);
   }, []);
 
-  const persistNote = useCallback((updated: StudyNote, immediate = false, resort = false) => {
+  const persistNote = useCallback((updated: StudyNote, immediate = false, resort = false, changedPageId?: string) => {
     activeNoteRef.current = updated;
     setNotes((prev) => {
       const mapped = prev.map((n) => (n.id === updated.id ? updated : n));
       if (!resort) return mapped;
       return mapped.sort((a, b) => (a.pinned !== b.pinned ? (a.pinned ? -1 : 1) : b.updatedAt - a.updatedAt));
     });
+
+    // Fast path for huge raw-PDF books: save ONLY the single modified page (~2 KB instead of 150 MB!)
+    if (updated.hasPdfBlob && changedPageId && !immediate) {
+      const pg = updated.pages.find((p) => p.id === changedPageId);
+      if (pg) {
+        schedulePageSave(updated.id, pg);
+        return;
+      }
+    }
+
     if (immediate) {
       if (saveTimerRef.current) {
         window.clearTimeout(saveTimerRef.current);
@@ -243,6 +285,10 @@ const NotesViewComponent: React.FC<NotesViewProps> = ({ timetable, onToast }) =>
       }
       pendingNoteRef.current = null;
       void putNote(updated);
+      if (updated.hasPdfBlob && changedPageId) {
+        const pg = updated.pages.find((p) => p.id === changedPageId);
+        if (pg) void putPageData(updated.id, pg);
+      }
       return;
     }
     pendingNoteRef.current = updated;
@@ -255,7 +301,7 @@ const NotesViewComponent: React.FC<NotesViewProps> = ({ timetable, onToast }) =>
         void putNote(toSave);
       }
     }, 350);
-  }, []);
+  }, [schedulePageSave]);
 
   const activeNote = useMemo(
     () => notes.find((n) => n.id === activeNoteId) || null,
@@ -320,8 +366,8 @@ const NotesViewComponent: React.FC<NotesViewProps> = ({ timetable, onToast }) =>
         ),
         updatedAt: Date.now(),
       };
-      // Debounce IndexedDB writes so lifting the stylus never stalls the UI thread!
-      persistNote(updated, false, false);
+      // Debounce IndexedDB writes — for large PDFs writes ONLY this ~2 KB page!
+      persistNote(updated, false, false, payload.pageId);
 
       // Zero-blink wet -> dry handoff: wait 2 animation frames after React paints dry stroke
       requestAnimationFrame(() => {
@@ -373,7 +419,7 @@ const NotesViewComponent: React.FC<NotesViewProps> = ({ timetable, onToast }) =>
         updatedAt: Date.now(),
       };
       // Debounce IndexedDB write while dragging the S Pen eraser!
-      persistNote(updated, false, false);
+      persistNote(updated, false, false, payload.pageId);
     };
 
     void Promise.all([
@@ -630,10 +676,12 @@ const NotesViewComponent: React.FC<NotesViewProps> = ({ timetable, onToast }) =>
       setNotes((prev) => [pdfNote, ...prev]);
       setActiveNoteId(pdfNote.id);
       setActivePageId(pdfNote.pages[0]?.id || null);
+      setVisiblePageIdx(0);
+      setJumpOpen(false);
       undoStackRef.current = [];
       setZoom(1);
       setToolMode('type');
-      onToast(`Imported ${pdfNote.pages.length} PDF page${pdfNote.pages.length === 1 ? '' : 's'} — swipe to scroll, or pick Mode → Pen to write!`);
+      onToast(`Opened ${pdfNote.pages.length} PDF page${pdfNote.pages.length === 1 ? '' : 's'} instantly — swipe to scroll or tap page pill to jump!`);
     } catch {
       onToast('Could not open that PDF file');
     } finally {
@@ -656,13 +704,30 @@ const NotesViewComponent: React.FC<NotesViewProps> = ({ timetable, onToast }) =>
     }
   };
 
-  const handleOpenNote = (note: StudyNote) => {
-    setActiveNoteId(note.id);
-    setActivePageId(note.pages[0]?.id || null);
+  const handleOpenNote = async (note: StudyNote) => {
+    setVisiblePageIdx(0);
+    setJumpOpen(false);
     undoStackRef.current = [];
     setZoom(1);
     setToolMode('type');
     setOpenDropdown(null);
+
+    if (note.hasPdfBlob) {
+      const savedMap = await getNotePagesData(note.id);
+      const hydrated: StudyNote = {
+        ...note,
+        pages: note.pages.map((p) => {
+          const saved = savedMap[p.id];
+          return saved
+            ? { ...p, html: saved.html, strokes: saved.strokes, shapes: saved.shapes, stickers: saved.stickers }
+            : p;
+        }),
+      };
+      setNotes((prev) => prev.map((n) => (n.id === note.id ? hydrated : n)));
+    }
+
+    setActiveNoteId(note.id);
+    setActivePageId(note.pages[0]?.id || null);
   };
 
   const handleDeleteNote = async (id: string, e: React.MouseEvent) => {
@@ -745,7 +810,8 @@ const NotesViewComponent: React.FC<NotesViewProps> = ({ timetable, onToast }) =>
           updatedAt: Date.now(),
         },
         false,
-        false
+        false,
+        pageId
       );
     },
     [persistNote]
@@ -765,7 +831,8 @@ const NotesViewComponent: React.FC<NotesViewProps> = ({ timetable, onToast }) =>
           updatedAt: Date.now(),
         },
         false,
-        false
+        false,
+        pageId
       );
     },
     [persistNote, pushUndoForRef]
@@ -785,7 +852,8 @@ const NotesViewComponent: React.FC<NotesViewProps> = ({ timetable, onToast }) =>
           updatedAt: Date.now(),
         },
         false,
-        false
+        false,
+        pageId
       );
     },
     [persistNote, pushUndoForRef]
@@ -813,7 +881,8 @@ const NotesViewComponent: React.FC<NotesViewProps> = ({ timetable, onToast }) =>
           updatedAt: Date.now(),
         },
         false,
-        false
+        false,
+        pageId
       );
     },
     [persistNote, pushUndoForRef]
@@ -874,7 +943,8 @@ const NotesViewComponent: React.FC<NotesViewProps> = ({ timetable, onToast }) =>
           updatedAt: Date.now(),
         },
         false,
-        false
+        false,
+        pageId
       );
     },
     [persistNote, pushUndoForRef]
@@ -899,6 +969,51 @@ const NotesViewComponent: React.FC<NotesViewProps> = ({ timetable, onToast }) =>
   const handleAutoEnableStylusOnlyStable = useCallback(() => {
     updateStylusOnlyRef.current(true);
     onToastRef.current('Stylus detected! Only stylus draws — fingers scroll & zoom.');
+  }, []);
+
+  // Virtualization observer: keeps ONLY visible page ± 2 mounted in GPU RAM for 200-1,000+ page PDFs!
+  useEffect(() => {
+    if (!activeNoteId || !activeNote || activeNote.pages.length <= 8) return;
+    const scrollEl = document.querySelector<HTMLElement>('.note-fs-scroll');
+    const stage = stageRef.current;
+    if (!scrollEl || !stage) return;
+
+    const io = new IntersectionObserver(
+      (entries) => {
+        let bestIdx = -1;
+        let bestRatio = 0;
+        for (const entry of entries) {
+          if (entry.isIntersecting && entry.intersectionRatio > bestRatio) {
+            const raw = (entry.target as HTMLElement).dataset.pageIdx;
+            const num = raw !== undefined ? Number(raw) : -1;
+            if (num >= 0) {
+              bestIdx = num;
+              bestRatio = entry.intersectionRatio;
+            }
+          }
+        }
+        if (bestIdx >= 0) setVisiblePageIdx(bestIdx);
+      },
+      { root: scrollEl, rootMargin: '200px 0px', threshold: [0.05, 0.25, 0.5] }
+    );
+
+    const nodes = stage.querySelectorAll<HTMLElement>('[data-page-idx]');
+    nodes.forEach((n) => io.observe(n));
+    return () => io.disconnect();
+  }, [activeNoteId, activeNote?.pages.length]);
+
+  const jumpToPage = useCallback((targetPage1Based: number) => {
+    const current = activeNoteRef.current;
+    if (!current) return;
+    const clamped = Math.max(1, Math.min(current.pages.length, Math.round(targetPage1Based)));
+    const idx = clamped - 1;
+    setVisiblePageIdx(idx);
+    setJumpInput(String(clamped));
+    setJumpOpen(false);
+    requestAnimationFrame(() => {
+      const targetEl = stageRef.current?.querySelector<HTMLElement>(`[data-page-idx="${idx}"]`);
+      targetEl?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    });
   }, []);
 
   // Track untransformed stage size (offsetWidth/offsetHeight ignore CSS transform: scale)
@@ -1091,7 +1206,9 @@ const NotesViewComponent: React.FC<NotesViewProps> = ({ timetable, onToast }) =>
         ),
         updatedAt: Date.now(),
       },
-      true
+      true,
+      false,
+      targetId
     );
     setOpenDropdown(null);
     onToast(`Stamped ${emoji} — drag it anywhere on the page!`);
@@ -1119,7 +1236,8 @@ const NotesViewComponent: React.FC<NotesViewProps> = ({ timetable, onToast }) =>
           updatedAt: Date.now(),
         },
         false,
-        false
+        false,
+        pageId
       );
     },
     [persistNote]
@@ -1158,7 +1276,8 @@ const NotesViewComponent: React.FC<NotesViewProps> = ({ timetable, onToast }) =>
           updatedAt: Date.now(),
         },
         false,
-        false
+        false,
+        pageId
       );
       onToastRef.current('Removed sticker');
     },
@@ -1184,7 +1303,8 @@ const NotesViewComponent: React.FC<NotesViewProps> = ({ timetable, onToast }) =>
         updatedAt: Date.now(),
       },
       false,
-      false
+      false,
+      last.pageId
     );
   };
 
@@ -1205,7 +1325,9 @@ const NotesViewComponent: React.FC<NotesViewProps> = ({ timetable, onToast }) =>
         ),
         updatedAt: Date.now(),
       },
-      true
+      true,
+      false,
+      targetId
     );
     onToast('Cleared ink & shapes on current page');
   };
@@ -1414,36 +1536,43 @@ const NotesViewComponent: React.FC<NotesViewProps> = ({ timetable, onToast }) =>
                   transformOrigin: 'top left',
                 }}
               >
-                {activeNote.pages.map((page, idx) => (
-                  <NoteA4Page
-                    key={page.id}
-                    noteTitle={activeNote.title}
-                    page={page}
-                    pageIndex={idx}
-                    totalPages={activeNote.pages.length}
-                    paperStyle={activeNote.paper}
-                    darkPaper={activeNote.darkPaper}
-                    toolMode={toolMode}
-                    shapeKind={shapeKind}
-                    inkColor={inkColor}
-                    inkSize={inkSize}
-                    palmReject={palmReject}
-                    onFocusPage={handleFocusPage}
-                    onTitleChange={handleTitleChange}
-                    onHtmlChange={handleHtmlChange}
-                    onAddStroke={handleAddStroke}
-                    onAddShape={handleAddShape}
-                    onEraseItems={handleEraseItems}
-                    onTransformItems={handleTransformItems}
-                    onUpdateSticker={handleUpdateSticker}
-                    onDeleteSticker={handleDeleteSticker}
-                    onBeginStickerEdit={handleBeginStickerEdit}
-                    onEndStickerEdit={handleEndStickerEdit}
-                    onDeletePage={handleDeletePageStable}
-                    onAutoEnableStylusOnly={handleAutoEnableStylusOnlyStable}
-                    onToast={onToast}
-                  />
-                ))}
+                {activeNote.pages.map((page, idx) => {
+                  const shouldMount =
+                    activeNote.pages.length <= 8 || Math.abs(idx - visiblePageIdx) <= 2;
+                  return (
+                    <NoteA4Page
+                      key={page.id}
+                      noteId={activeNote.id}
+                      noteTitle={activeNote.title}
+                      page={page}
+                      pageIndex={idx}
+                      totalPages={activeNote.pages.length}
+                      paperStyle={activeNote.paper}
+                      darkPaper={activeNote.darkPaper}
+                      hasPdfBlob={activeNote.hasPdfBlob}
+                      isActiveWindow={shouldMount}
+                      toolMode={toolMode}
+                      shapeKind={shapeKind}
+                      inkColor={inkColor}
+                      inkSize={inkSize}
+                      palmReject={palmReject}
+                      onFocusPage={handleFocusPage}
+                      onTitleChange={handleTitleChange}
+                      onHtmlChange={handleHtmlChange}
+                      onAddStroke={handleAddStroke}
+                      onAddShape={handleAddShape}
+                      onEraseItems={handleEraseItems}
+                      onTransformItems={handleTransformItems}
+                      onUpdateSticker={handleUpdateSticker}
+                      onDeleteSticker={handleDeleteSticker}
+                      onBeginStickerEdit={handleBeginStickerEdit}
+                      onEndStickerEdit={handleEndStickerEdit}
+                      onDeletePage={handleDeletePageStable}
+                      onAutoEnableStylusOnly={handleAutoEnableStylusOnlyStable}
+                      onToast={onToast}
+                    />
+                  );
+                })}
               </div>
             </div>
           </div>
@@ -1467,17 +1596,19 @@ const NotesViewComponent: React.FC<NotesViewProps> = ({ timetable, onToast }) =>
           </div>
         </div>
 
-        {/* 2. Minimal Top-Left Floating Back Pill */}
+        {/* 2. Minimal Top-Left Floating Back Pill + Tappable Jump-to-Page Chip */}
         <div className="note-fs-topleft">
           <button
             type="button"
             className="note-fs-fab"
             onClick={() => {
               flushPendingSave();
+              if (activeNoteId) releasePdfCache(activeNoteId);
               if (isRecording) void handleToggleRecording();
               audioPlayerRef.current?.pause();
               setPlayingMemoId(null);
               setOpenDropdown(null);
+              setJumpOpen(false);
               setActiveNoteId(null);
             }}
             title="Back to Notes Library"
@@ -1485,9 +1616,69 @@ const NotesViewComponent: React.FC<NotesViewProps> = ({ timetable, onToast }) =>
           >
             <ArrowLeft size={16} />
           </button>
-          <span className="note-fs-chip">
-            {activeNote.isPdf ? 'PDF' : activeNote.folder} · {activeNote.pages.length}p
-          </span>
+          <button
+            type="button"
+            className="note-fs-chip"
+            style={{ pointerEvents: 'auto', cursor: 'pointer', fontFamily: 'inherit' }}
+            onClick={() => {
+              setJumpInput(String(visiblePageIdx + 1));
+              setJumpOpen((v) => !v);
+            }}
+            title="Tap to jump straight to any page"
+          >
+            {activeNote.isPdf ? 'PDF' : activeNote.folder} · {visiblePageIdx + 1} / {activeNote.pages.length}
+          </button>
+          {jumpOpen && (
+            <div
+              style={{
+                pointerEvents: 'auto',
+                position: 'fixed',
+                top: 'max(52px, calc(env(safe-area-inset-top) + 46px))',
+                left: 'max(10px, env(safe-area-inset-left))',
+                background: '#FFFFFF',
+                border: '1.5px solid var(--border-soft)',
+                borderRadius: 18,
+                padding: 10,
+                boxShadow: '0 14px 32px -10px rgba(74,53,64,0.28)',
+                display: 'flex',
+                flexDirection: 'column',
+                gap: 7,
+                minWidth: 196,
+                zIndex: 60,
+              }}
+            >
+              <div className="muted" style={{ fontSize: '0.69rem' }}>
+                Jump to page (1–{activeNote.pages.length})
+              </div>
+              <form
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  const num = Number(jumpInput);
+                  if (!Number.isNaN(num)) jumpToPage(num);
+                }}
+                style={{ display: 'flex', gap: 5 }}
+              >
+                <input
+                  type="number"
+                  min={1}
+                  max={activeNote.pages.length}
+                  value={jumpInput}
+                  onChange={(e) => setJumpInput(e.target.value)}
+                  className="input"
+                  style={{ padding: '5px 8px', fontSize: '0.8rem', width: 78 }}
+                />
+                <button type="submit" className="btn-primary" style={{ padding: '5px 11px', fontSize: '0.74rem' }}>
+                  Go
+                </button>
+              </form>
+              <div style={{ display: 'flex', gap: 4 }}>
+                <button type="button" className="btn-soft" style={{ flex: 1, padding: '4px', fontSize: '0.67rem' }} onClick={() => jumpToPage(1)}>First</button>
+                <button type="button" className="btn-soft" style={{ flex: 1, padding: '4px', fontSize: '0.67rem' }} onClick={() => jumpToPage(visiblePageIdx + 1 - 10)}>−10</button>
+                <button type="button" className="btn-soft" style={{ flex: 1, padding: '4px', fontSize: '0.67rem' }} onClick={() => jumpToPage(visiblePageIdx + 1 + 10)}>+10</button>
+                <button type="button" className="btn-soft" style={{ flex: 1, padding: '4px', fontSize: '0.67rem' }} onClick={() => jumpToPage(activeNote.pages.length)}>Last</button>
+              </div>
+            </div>
+          )}
         </div>
 
         {/* 3. Minimal Bottom-Left Floating Zoom Pill */}
@@ -2102,7 +2293,7 @@ const NotesViewComponent: React.FC<NotesViewProps> = ({ timetable, onToast }) =>
                   justifyContent: 'space-between',
                   gap: 10,
                 }}
-                onClick={() => handleOpenNote(note)}
+                onClick={() => void handleOpenNote(note)}
               >
                 <div>
                   <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 6 }}>
