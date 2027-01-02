@@ -260,10 +260,11 @@ export async function exportNoteToPdf(note: StudyNote): Promise<void> {
     for (const sh of page.shapes || []) drawShapeToCanvas(ctx, sh, pageW, pageH);
     for (const st of page.strokes || []) drawStrokeToCanvas(ctx, st, pageW, pageH);
 
-    // Stickers
+    // Stickers (respect user-resized scale!)
     for (const stk of page.stickers || []) {
-      ctx.font = '64px serif';
-      ctx.fillText(stk.emoji, stk.x * pageW, stk.y * pageH + 46);
+      const stkPx = Math.round(64 * (stk.scale ?? 1));
+      ctx.font = `${stkPx}px serif`;
+      ctx.fillText(stk.emoji, stk.x * pageW, stk.y * pageH + Math.round(stkPx * 0.72));
     }
 
     // Page footer

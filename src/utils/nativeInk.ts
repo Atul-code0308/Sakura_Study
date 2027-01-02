@@ -2,6 +2,14 @@ import { Capacitor, registerPlugin } from '@capacitor/core';
 import type { PluginListenerHandle } from '@capacitor/core';
 import type { InkPoint } from '../types';
 
+export interface NativeStickerRect {
+  id: string;
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+}
+
 export interface NativeInkRectArgs {
   pageLeft: number;
   pageTop: number;
@@ -14,6 +22,7 @@ export interface NativeInkRectArgs {
   clipWidth: number;
   clipHeight: number;
   visible?: boolean;
+  stickers?: NativeStickerRect[];
 }
 
 export interface NativeInkConfigureArgs extends NativeInkRectArgs {

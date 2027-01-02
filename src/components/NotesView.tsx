@@ -120,7 +120,8 @@ const NotesViewComponent: React.FC<NotesViewProps> = ({ timetable, onToast }) =>
   });
   const [aiPopoverOpen, setAiPopoverOpen] = useState(false);
   const [activePageId, setActivePageId] = useState<string | null>(null);
-  const [undoStack, setUndoStack] = useState<UndoEntry[]>([]);
+  const savedToolBeforeStickerRef = useRef<NoteToolMode | null>(null);
+  const lastEraseAtRef = useRef(0);
   const [zoom, setZoom] = useState(1);
   const [stageSize, setStageSize] = useState<{ w: number; h: number }>({ w: 0, h: 0 });
   const zoomRef = useRef(1);
@@ -307,14 +308,11 @@ const NotesViewComponent: React.FC<NotesViewProps> = ({ timetable, onToast }) =>
         size: payload.size,
         points: payload.points,
       };
-      setUndoStack((prev) => {
-        const next = [
-          ...prev.slice(-29),
-          { pageId: payload.pageId, prevStrokes: targetPage.strokes, prevShapes: targetPage.shapes || [] },
-        ];
-        undoStackRef.current = next;
-        return next;
-      });
+      // Keep undo history in ref only during drawing (avoids extra full-tree React re-render per stroke!)
+      undoStackRef.current = [
+        ...undoStackRef.current.slice(-29),
+        { pageId: payload.pageId, prevStrokes: targetPage.strokes, prevShapes: targetPage.shapes || [] },
+      ];
       const updated: StudyNote = {
         ...current,
         pages: current.pages.map((p) =>
@@ -335,6 +333,9 @@ const NotesViewComponent: React.FC<NotesViewProps> = ({ timetable, onToast }) =>
 
     const handleEraser = (payload: NativeEraserPayload) => {
       if (payload.phase === 'end') return;
+      const now = performance.now();
+      if (now - lastEraseAtRef.current < 65) return;
+      lastEraseAtRef.current = now;
       const current = activeNoteRef.current;
       if (!current) return;
       const page = current.pages.find((p) => p.id === payload.pageId);
@@ -400,6 +401,13 @@ const NotesViewComponent: React.FC<NotesViewProps> = ({ timetable, onToast }) =>
     };
   }, [activeNoteId]);
 
+  const stickerSyncKey = useMemo(() => {
+    if (!activeNote) return '';
+    return activeNote.pages
+      .map((p) => (p.stickers || []).map((st) => `${st.id}:${st.x.toFixed(2)},${st.y.toFixed(2)},${(st.scale ?? 1).toFixed(2)}`).join(';'))
+      .join('|');
+  }, [activeNote]);
+
   // Synchronize native Jetpack Ink overlay geometry with the visible active A4 page
   const isNativeDrawingTool =
     toolMode === 'pen' || toolMode === 'fountain' || toolMode === 'highlighter';
@@ -451,6 +459,18 @@ const NotesViewComponent: React.FC<NotesViewProps> = ({ timetable, onToast }) =>
       }
       if (!best || best.clip[2] < 8 || best.clip[3] < 8) return null;
 
+      const pageObj = activeNoteRef.current?.pages.find((p) => p.id === best.pageId);
+      const stickers = (pageObj?.stickers || []).map((st) => {
+        const pxSize = 36 * (st.scale ?? 1);
+        return {
+          id: st.id,
+          x: st.x,
+          y: st.y,
+          w: pxSize / Math.max(1, best.pageRect.width),
+          h: pxSize / Math.max(1, best.pageRect.height),
+        };
+      });
+
       return {
         pageId: best.pageId,
         rect: {
@@ -465,6 +485,7 @@ const NotesViewComponent: React.FC<NotesViewProps> = ({ timetable, onToast }) =>
           clipWidth: best.clip[2],
           clipHeight: best.clip[3],
           visible: true,
+          stickers,
         },
       };
     };
@@ -545,6 +566,7 @@ const NotesViewComponent: React.FC<NotesViewProps> = ({ timetable, onToast }) =>
     palmReject,
     zoom,
     dockExpanded,
+    stickerSyncKey,
   ]);
 
   const folders = useMemo(() => {
@@ -577,10 +599,10 @@ const NotesViewComponent: React.FC<NotesViewProps> = ({ timetable, onToast }) =>
   const pushUndo = (pageId: string) => {
     const target = activeNote?.pages.find((p) => p.id === pageId);
     if (!target) return;
-    setUndoStack((prev) => [
-      ...prev.slice(-29),
+    undoStackRef.current = [
+      ...undoStackRef.current.slice(-29),
       { pageId, prevStrokes: target.strokes, prevShapes: target.shapes || [] },
-    ]);
+    ];
   };
 
   const handleCreateNote = async () => {
@@ -590,7 +612,7 @@ const NotesViewComponent: React.FC<NotesViewProps> = ({ timetable, onToast }) =>
     setNotes((prev) => [fresh, ...prev]);
     setActiveNoteId(fresh.id);
     setActivePageId(fresh.pages[0].id);
-    setUndoStack([]);
+    undoStackRef.current = [];
     setToolMode('type');
     setOpenDropdown(null);
     onToast('Created a fresh unlimited A4 note 🌸');
@@ -608,7 +630,7 @@ const NotesViewComponent: React.FC<NotesViewProps> = ({ timetable, onToast }) =>
       setNotes((prev) => [pdfNote, ...prev]);
       setActiveNoteId(pdfNote.id);
       setActivePageId(pdfNote.pages[0]?.id || null);
-      setUndoStack([]);
+      undoStackRef.current = [];
       setZoom(1);
       setToolMode('type');
       onToast(`Imported ${pdfNote.pages.length} PDF page${pdfNote.pages.length === 1 ? '' : 's'} — swipe to scroll, or pick Mode → Pen to write!`);
@@ -637,7 +659,7 @@ const NotesViewComponent: React.FC<NotesViewProps> = ({ timetable, onToast }) =>
   const handleOpenNote = (note: StudyNote) => {
     setActiveNoteId(note.id);
     setActivePageId(note.pages[0]?.id || null);
-    setUndoStack([]);
+    undoStackRef.current = [];
     setZoom(1);
     setToolMode('type');
     setOpenDropdown(null);
@@ -685,11 +707,7 @@ const NotesViewComponent: React.FC<NotesViewProps> = ({ timetable, onToast }) =>
       updatedAt: Date.now(),
     };
     persistNote(updated, true);
-    setUndoStack((prev) => {
-      const next = prev.filter((u) => u.pageId !== pageId);
-      undoStackRef.current = next;
-      return next;
-    });
+    undoStackRef.current = undoStackRef.current.filter((u) => u.pageId !== pageId);
     onToast('Removed A4 page');
   };
 
@@ -697,12 +715,10 @@ const NotesViewComponent: React.FC<NotesViewProps> = ({ timetable, onToast }) =>
     const current = activeNoteRef.current;
     const target = current?.pages.find((p) => p.id === pageId);
     if (!target) return;
-    const next = [
+    undoStackRef.current = [
       ...undoStackRef.current.slice(-29),
       { pageId, prevStrokes: target.strokes, prevShapes: target.shapes || [] },
     ];
-    undoStackRef.current = next;
-    setUndoStack(next);
   }, []);
 
   const handleFocusPage = useCallback((pageId: string) => {
@@ -874,11 +890,7 @@ const NotesViewComponent: React.FC<NotesViewProps> = ({ timetable, onToast }) =>
         updatedAt: Date.now(),
       };
       persistNote(updated, true);
-      setUndoStack((prev) => {
-        const next = prev.filter((u) => u.pageId !== pageId);
-        undoStackRef.current = next;
-        return next;
-      });
+      undoStackRef.current = undoStackRef.current.filter((u) => u.pageId !== pageId);
       onToastRef.current('Removed A4 page');
     },
     [persistNote]
@@ -1086,7 +1098,7 @@ const NotesViewComponent: React.FC<NotesViewProps> = ({ timetable, onToast }) =>
   };
 
   const handleUpdateSticker = useCallback(
-    (pageId: string, stickerId: string, x: number, y: number) => {
+    (pageId: string, stickerId: string, x: number, y: number, scale?: number) => {
       const current = activeNoteRef.current;
       if (!current) return;
       persistNote(
@@ -1097,7 +1109,9 @@ const NotesViewComponent: React.FC<NotesViewProps> = ({ timetable, onToast }) =>
               ? {
                   ...p,
                   stickers: (p.stickers || []).map((st) =>
-                    st.id === stickerId ? { ...st, x, y } : st
+                    st.id === stickerId
+                      ? { ...st, x, y, scale: scale ?? st.scale }
+                      : st
                   ),
                 }
               : p
@@ -1110,6 +1124,24 @@ const NotesViewComponent: React.FC<NotesViewProps> = ({ timetable, onToast }) =>
     },
     [persistNote]
   );
+
+  // Auto-switch into Type mode when grabbing/resizing a sticker, then restore the previous tool!
+  const handleBeginStickerEdit = useCallback(() => {
+    setToolMode((cur) => {
+      if (cur !== 'type' && savedToolBeforeStickerRef.current === null) {
+        savedToolBeforeStickerRef.current = cur;
+      }
+      return 'type';
+    });
+  }, []);
+
+  const handleEndStickerEdit = useCallback(() => {
+    const prev = savedToolBeforeStickerRef.current;
+    if (prev) {
+      savedToolBeforeStickerRef.current = null;
+      setToolMode(prev);
+    }
+  }, []);
 
   const handleDeleteSticker = useCallback(
     (pageId: string, stickerId: string) => {
@@ -1134,12 +1166,13 @@ const NotesViewComponent: React.FC<NotesViewProps> = ({ timetable, onToast }) =>
   );
 
   const handleUndoInk = () => {
-    if (!activeNote || undoStack.length === 0) {
+    const stack = undoStackRef.current;
+    if (!activeNote || stack.length === 0) {
       onToast('Nothing to undo');
       return;
     }
-    const last = undoStack[undoStack.length - 1];
-    setUndoStack((prev) => prev.slice(0, -1));
+    const last = stack[stack.length - 1];
+    undoStackRef.current = stack.slice(0, -1);
     persistNote(
       {
         ...activeNote,
@@ -1150,7 +1183,8 @@ const NotesViewComponent: React.FC<NotesViewProps> = ({ timetable, onToast }) =>
         ),
         updatedAt: Date.now(),
       },
-      true
+      false,
+      false
     );
   };
 
@@ -1403,6 +1437,8 @@ const NotesViewComponent: React.FC<NotesViewProps> = ({ timetable, onToast }) =>
                     onTransformItems={handleTransformItems}
                     onUpdateSticker={handleUpdateSticker}
                     onDeleteSticker={handleDeleteSticker}
+                    onBeginStickerEdit={handleBeginStickerEdit}
+                    onEndStickerEdit={handleEndStickerEdit}
                     onDeletePage={handleDeletePageStable}
                     onAutoEnableStylusOnly={handleAutoEnableStylusOnlyStable}
                     onToast={onToast}

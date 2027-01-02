@@ -44,8 +44,10 @@ interface NoteA4PageProps {
     shapeIds: string[],
     transform: LassoTransform
   ) => void;
-  onUpdateSticker: (pageId: string, stickerId: string, x: number, y: number) => void;
+  onUpdateSticker: (pageId: string, stickerId: string, x: number, y: number, scale?: number) => void;
   onDeleteSticker: (pageId: string, stickerId: string) => void;
+  onBeginStickerEdit?: () => void;
+  onEndStickerEdit?: () => void;
   onDeletePage: (pageId: string) => void;
   onFocusPage: (pageId: string) => void;
   onAutoEnableStylusOnly?: () => void;
@@ -100,35 +102,41 @@ function resolveDisplayColor(color: string, darkPaper: boolean, isHighlighter: b
 const strokePathCache = new WeakMap<InkStroke, { key: string; path: Path2D }>();
 
 function buildStrokePath(stroke: InkStroke, width: number, height: number): Path2D | null {
-  let avgTilt = 0;
-  let hasTilt = false;
-  for (const pt of stroke.points) {
-    if (typeof pt.t === 'number' && pt.t > 0.08) {
-      avgTilt += pt.t;
-      hasTilt = true;
+  const isFountain = stroke.tool === 'fountain';
+  const isHighlighter = stroke.tool === 'highlighter';
+
+  // Only Fountain Pen uses tilt/pressure variation; normal Pen & Highlighter stay crisp and
+  // uniform at the exact stroke size selected (never auto-bolding when holding a stylus at an angle!).
+  let tiltBoost = 1;
+  if (isFountain) {
+    let avgTilt = 0;
+    let hasTilt = false;
+    for (const pt of stroke.points) {
+      if (typeof pt.t === 'number' && pt.t > 0.12) {
+        avgTilt += pt.t;
+        hasTilt = true;
+      }
     }
+    if (hasTilt) tiltBoost = 1 + Math.min(0.45, (avgTilt / stroke.points.length) * 0.55);
   }
-  const tiltBoost = hasTilt ? 1 + (avgTilt / stroke.points.length) * 1.45 : 1;
 
   const scaled = stroke.points.map((pt) => {
-    const pressure = pt.t ? Math.min(1, pt.p + pt.t * 0.25) : pt.p;
+    const pressure = isFountain ? (pt.t ? Math.min(1, pt.p + pt.t * 0.15) : pt.p) : 0.5;
     return [pt.x * width, pt.y * height, pressure];
   });
 
-  const isFountain = stroke.tool === 'fountain';
-  const isHighlighter = stroke.tool === 'highlighter';
   const baseSize = isHighlighter
-    ? Math.max(14, stroke.size * 3.8 * tiltBoost)
+    ? Math.max(14, stroke.size * 3.8)
     : isFountain
-    ? stroke.size * 1.4 * tiltBoost
-    : stroke.size * (1 + (tiltBoost - 1) * 0.65);
+    ? stroke.size * 1.15 * tiltBoost
+    : stroke.size;
 
   const outline = getStroke(scaled, {
     size: baseSize,
-    thinning: isHighlighter ? 0 : isFountain ? 0.72 : 0.45,
-    smoothing: 0.62,
-    streamline: isFountain ? 0.45 : 0.58,
-    simulatePressure: !stroke.points.some((pt) => pt.p !== 0.5),
+    thinning: isFountain ? 0.45 : 0,
+    smoothing: 0.58,
+    streamline: isFountain ? 0.45 : 0.55,
+    simulatePressure: false,
   });
 
   if (!outline.length) return null;
@@ -163,35 +171,38 @@ function renderVectorStroke(
       ? [...stroke.points, ...predictedPoints]
       : stroke.points;
 
-    let avgTilt = 0;
-    let hasTilt = false;
-    for (const pt of sourcePoints) {
-      if (typeof pt.t === 'number' && pt.t > 0.08) {
-        avgTilt += pt.t;
-        hasTilt = true;
+    const isFountain = stroke.tool === 'fountain';
+    let tiltBoost = 1;
+    if (isFountain) {
+      let avgTilt = 0;
+      let hasTilt = false;
+      for (const pt of sourcePoints) {
+        if (typeof pt.t === 'number' && pt.t > 0.12) {
+          avgTilt += pt.t;
+          hasTilt = true;
+        }
       }
+      if (hasTilt) tiltBoost = 1 + Math.min(0.45, (avgTilt / sourcePoints.length) * 0.55);
     }
-    const tiltBoost = hasTilt ? 1 + (avgTilt / sourcePoints.length) * 1.45 : 1;
 
     const scaled = sourcePoints.map((pt) => {
       const p2 = tf ? transformPoint(pt.x, pt.y, tf) : pt;
-      const pressure = pt.t ? Math.min(1, pt.p + pt.t * 0.25) : pt.p;
+      const pressure = isFountain ? (pt.t ? Math.min(1, pt.p + pt.t * 0.15) : pt.p) : 0.5;
       return [p2.x * width, p2.y * height, pressure];
     });
 
-    const isFountain = stroke.tool === 'fountain';
     const baseSize = isHighlighter
-      ? Math.max(14, stroke.size * 3.8 * tiltBoost)
+      ? Math.max(14, stroke.size * 3.8)
       : isFountain
-      ? stroke.size * 1.4 * tiltBoost
-      : stroke.size * (1 + (tiltBoost - 1) * 0.65);
+      ? stroke.size * 1.15 * tiltBoost
+      : stroke.size;
 
     const outline = getStroke(scaled, {
       size: baseSize * (tf ? tf.scale : 1),
-      thinning: isHighlighter ? 0 : isFountain ? 0.72 : 0.45,
-      smoothing: 0.62,
-      streamline: isFountain ? 0.45 : 0.58,
-      simulatePressure: !sourcePoints.some((pt) => pt.p !== 0.5),
+      thinning: isFountain ? 0.45 : 0,
+      smoothing: 0.58,
+      streamline: isFountain ? 0.45 : 0.55,
+      simulatePressure: false,
     });
 
     if (!outline.length) return;
@@ -303,6 +314,8 @@ const NoteA4PageComponent: React.FC<NoteA4PageProps> = ({
   onTransformItems,
   onUpdateSticker,
   onDeleteSticker,
+  onBeginStickerEdit,
+  onEndStickerEdit,
   onDeletePage,
   onFocusPage,
   onAutoEnableStylusOnly,
@@ -332,7 +345,23 @@ const NoteA4PageComponent: React.FC<NoteA4PageProps> = ({
   const sizeRef = useRef<{ w: number; h: number; dpr: number }>({ w: 1, h: 1, dpr: 1 });
 
   const [activeStickerId, setActiveStickerId] = useState<string | null>(null);
-  const stickerDragRef = useRef<{ id: string; startX: number; startY: number; origX: number; origY: number } | null>(null);
+  const stickerDragRef = useRef<{
+    id: string;
+    startX: number;
+    startY: number;
+    origX: number;
+    origY: number;
+    scale: number;
+  } | null>(null);
+  const stickerResizeRef = useRef<{
+    id: string;
+    startX: number;
+    startY: number;
+    origScale: number;
+    x: number;
+    y: number;
+    parentEl: HTMLElement;
+  } | null>(null);
 
   strokesRef.current = page.strokes;
   shapesRef.current = page.shapes || [];
@@ -832,9 +861,12 @@ const NoteA4PageComponent: React.FC<NoteA4PageProps> = ({
     }
   };
 
+  // Selecting a sticker automatically switches temporarily into Type mode so moving/resizing
+  // works cleanly even if you were in Pen/Eraser/Highlighter mode, then restores your mode when done!
   const handleStickerDown = (e: React.PointerEvent<HTMLDivElement>, st: NoteSticker) => {
-    if (palmReject && e.pointerType === 'touch') return;
     e.stopPropagation();
+    e.preventDefault();
+    onBeginStickerEdit?.();
     e.currentTarget.setPointerCapture(e.pointerId);
     setActiveStickerId(st.id);
     stickerDragRef.current = {
@@ -843,18 +875,18 @@ const NoteA4PageComponent: React.FC<NoteA4PageProps> = ({
       startY: e.clientY,
       origX: st.x,
       origY: st.y,
+      scale: st.scale ?? 1,
     };
   };
 
   const handleStickerMove = (e: React.PointerEvent<HTMLDivElement>, st: NoteSticker) => {
-    if (palmReject && e.pointerType === 'touch') return;
     const drag = stickerDragRef.current;
     const wrap = wrapRef.current;
     if (!drag || drag.id !== st.id || !wrap) return;
     e.stopPropagation();
     const rect = wrap.getBoundingClientRect();
-    const nx = Math.max(0.02, Math.min(0.92, drag.origX + (e.clientX - drag.startX) / Math.max(1, rect.width)));
-    const ny = Math.max(0.02, Math.min(0.92, drag.origY + (e.clientY - drag.startY) / Math.max(1, rect.height)));
+    const nx = Math.max(0.01, Math.min(0.92, drag.origX + (e.clientX - drag.startX) / Math.max(1, rect.width)));
+    const ny = Math.max(0.01, Math.min(0.92, drag.origY + (e.clientY - drag.startY) / Math.max(1, rect.height)));
     e.currentTarget.style.left = `${nx * 100}%`;
     e.currentTarget.style.top = `${ny * 100}%`;
     e.currentTarget.dataset.nx = String(nx);
@@ -862,13 +894,53 @@ const NoteA4PageComponent: React.FC<NoteA4PageProps> = ({
   };
 
   const handleStickerUp = (e: React.PointerEvent<HTMLDivElement>, st: NoteSticker) => {
-    if (!stickerDragRef.current || stickerDragRef.current.id !== st.id) return;
+    const drag = stickerDragRef.current;
+    if (!drag || drag.id !== st.id) return;
     stickerDragRef.current = null;
     const nx = Number(e.currentTarget.dataset.nx);
     const ny = Number(e.currentTarget.dataset.ny);
     if (!Number.isNaN(nx) && !Number.isNaN(ny)) {
-      onUpdateSticker(page.id, st.id, nx, ny);
+      onUpdateSticker(page.id, st.id, nx, ny, drag.scale);
     }
+    onEndStickerEdit?.();
+  };
+
+  const handleStickerResizeDown = (e: React.PointerEvent<HTMLButtonElement>, st: NoteSticker) => {
+    e.stopPropagation();
+    e.preventDefault();
+    onBeginStickerEdit?.();
+    e.currentTarget.setPointerCapture(e.pointerId);
+    const parentEl = e.currentTarget.parentElement as HTMLElement;
+    stickerResizeRef.current = {
+      id: st.id,
+      startX: e.clientX,
+      startY: e.clientY,
+      origScale: st.scale ?? 1,
+      x: st.x,
+      y: st.y,
+      parentEl,
+    };
+  };
+
+  const handleStickerResizeMove = (e: React.PointerEvent<HTMLButtonElement>, st: NoteSticker) => {
+    const rz = stickerResizeRef.current;
+    if (!rz || rz.id !== st.id) return;
+    e.stopPropagation();
+    const delta = (e.clientX - rz.startX + (e.clientY - rz.startY)) * 0.012;
+    const nextScale = Math.max(0.5, Math.min(3.6, Math.round((rz.origScale + delta) * 20) / 20));
+    rz.parentEl.style.fontSize = `${2.1 * nextScale}rem`;
+    e.currentTarget.dataset.scale = String(nextScale);
+  };
+
+  const handleStickerResizeUp = (e: React.PointerEvent<HTMLButtonElement>, st: NoteSticker) => {
+    const rz = stickerResizeRef.current;
+    if (!rz || rz.id !== st.id) return;
+    stickerResizeRef.current = null;
+    const nextScale = Number(e.currentTarget.dataset.scale);
+    if (!Number.isNaN(nextScale) && nextScale >= 0.5) {
+      onUpdateSticker(page.id, st.id, rz.x, rz.y, nextScale);
+    }
+    onEndStickerEdit?.();
   };
 
   const isDrawingMode = toolMode !== 'type';
@@ -1003,62 +1075,94 @@ const NoteA4PageComponent: React.FC<NoteA4PageProps> = ({
           onPointerCancel={finishPointer}
         />
 
-        {(page.stickers || []).map((st) => (
-          <div
-            key={st.id}
-            style={{
-              position: 'absolute',
-              left: `${st.x * 100}%`,
-              top: `${st.y * 100}%`,
-              fontSize: '2.1rem',
-              lineHeight: 1,
-              cursor: 'grab',
-              touchAction: palmReject ? 'pan-x pan-y pinch-zoom' : 'none',
-              userSelect: 'none',
-              zIndex: 8,
-              padding: 3,
-              borderRadius: 12,
-              border: activeStickerId === st.id ? '1.5px dashed var(--sakura)' : '1.5px solid transparent',
-            }}
-            onClick={(e) => {
-              e.stopPropagation();
-              setActiveStickerId(st.id);
-            }}
-            onPointerDown={(e) => handleStickerDown(e, st)}
-            onPointerMove={(e) => handleStickerMove(e, st)}
-            onPointerUp={(e) => handleStickerUp(e, st)}
-          >
-            <span>{st.emoji}</span>
-            {activeStickerId === st.id && (
-              <button
-                type="button"
-                aria-label="Delete sticker"
-                onClick={(e) => {
-                  e.stopPropagation();
-                  onDeleteSticker(page.id, st.id);
-                  setActiveStickerId(null);
-                }}
-                style={{
-                  position: 'absolute',
-                  top: -8,
-                  right: -8,
-                  width: 18,
-                  height: 18,
-                  borderRadius: '50%',
-                  border: 'none',
-                  background: '#FF7AA2',
-                  color: '#FFFFFF',
-                  display: 'grid',
-                  placeItems: 'center',
-                  cursor: 'pointer',
-                  padding: 0,
-                }}
-              >
-                <X size={11} strokeWidth={3} />
-              </button>
-            )}
-          </div>
-        ))}
+        {(page.stickers || []).map((st) => {
+          const stkScale = st.scale ?? 1;
+          return (
+            <div
+              key={st.id}
+              data-sticker-id={st.id}
+              style={{
+                position: 'absolute',
+                left: `${st.x * 100}%`,
+                top: `${st.y * 100}%`,
+                fontSize: `${2.1 * stkScale}rem`,
+                lineHeight: 1,
+                cursor: 'grab',
+                touchAction: 'none',
+                userSelect: 'none',
+                zIndex: activeStickerId === st.id ? 9 : 8,
+                padding: 4,
+                borderRadius: 12,
+                border: activeStickerId === st.id ? '1.5px dashed var(--sakura)' : '1.5px solid transparent',
+                background: activeStickerId === st.id ? 'rgba(255,255,255,0.28)' : 'transparent',
+              }}
+              onClick={(e) => {
+                e.stopPropagation();
+                setActiveStickerId(st.id);
+              }}
+              onPointerDown={(e) => handleStickerDown(e, st)}
+              onPointerMove={(e) => handleStickerMove(e, st)}
+              onPointerUp={(e) => handleStickerUp(e, st)}
+              onPointerCancel={(e) => handleStickerUp(e, st)}
+            >
+              <span>{st.emoji}</span>
+              {activeStickerId === st.id && (
+                <>
+                  <button
+                    type="button"
+                    aria-label="Delete sticker"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      onDeleteSticker(page.id, st.id);
+                      setActiveStickerId(null);
+                    }}
+                    style={{
+                      position: 'absolute',
+                      top: -9,
+                      right: -9,
+                      width: 20,
+                      height: 20,
+                      borderRadius: '50%',
+                      border: '1.5px solid #FFFFFF',
+                      background: '#FF7AA2',
+                      color: '#FFFFFF',
+                      display: 'grid',
+                      placeItems: 'center',
+                      cursor: 'pointer',
+                      padding: 0,
+                      boxShadow: '0 2px 6px rgba(74,53,64,0.25)',
+                    }}
+                  >
+                    <X size={11} strokeWidth={3} />
+                  </button>
+                  <button
+                    type="button"
+                    aria-label="Resize sticker"
+                    title="Drag to resize sticker"
+                    onPointerDown={(e) => handleStickerResizeDown(e, st)}
+                    onPointerMove={(e) => handleStickerResizeMove(e, st)}
+                    onPointerUp={(e) => handleStickerResizeUp(e, st)}
+                    onPointerCancel={(e) => handleStickerResizeUp(e, st)}
+                    style={{
+                      position: 'absolute',
+                      bottom: -8,
+                      right: -8,
+                      width: 18,
+                      height: 18,
+                      borderRadius: 5,
+                      border: '2px solid #FFFFFF',
+                      background: '#9F85E8',
+                      cursor: 'nwse-resize',
+                      touchAction: 'none',
+                      padding: 0,
+                      boxShadow: '0 2px 6px rgba(74,53,64,0.25)',
+                    }}
+                  />
+                </>
+              )}
+            </div>
+          );
+        })}
       </div>
 
       <div className="a4-sheet-foot">
