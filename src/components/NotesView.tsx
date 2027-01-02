@@ -3,6 +3,8 @@ import {
   ArrowLeft,
   BookOpen,
   ChevronDown,
+  ChevronLeft,
+  ChevronRight,
   Circle,
   Download,
   Eraser,
@@ -96,6 +98,7 @@ const NotesViewComponent: React.FC<NotesViewProps> = ({ timetable, onToast }) =>
 
   // Clean single-row category dropdown toolbar state
   const [openDropdown, setOpenDropdown] = useState<null | 'mode' | 'ink' | 'text' | 'page' | 'stickers'>(null);
+  const [dockExpanded, setDockExpanded] = useState(true);
   const [toolMode, setToolMode] = useState<NoteToolMode>('type');
   const [shapeKind, setShapeKind] = useState<ShapeKind>('rect');
   const [inkColor, setInkColor] = useState('#4A3540');
@@ -381,6 +384,15 @@ const NotesViewComponent: React.FC<NotesViewProps> = ({ timetable, onToast }) =>
     };
   }, [nativeInkAvailable]);
 
+  // Toggle full-screen class on body so the global floating AI button aligns cleanly in the corner
+  useEffect(() => {
+    const isOpen = Boolean(activeNoteId);
+    document.body.classList.toggle('note-fs-open', isOpen);
+    return () => {
+      document.body.classList.remove('note-fs-open');
+    };
+  }, [activeNoteId]);
+
   // Synchronize native Jetpack Ink overlay geometry with the visible active A4 page
   const isNativeDrawingTool =
     toolMode === 'pen' || toolMode === 'fountain' || toolMode === 'highlighter';
@@ -404,16 +416,17 @@ const NotesViewComponent: React.FC<NotesViewProps> = ({ timetable, onToast }) =>
       const candidates = Array.from(document.querySelectorAll<HTMLElement>('[data-a4-body]'));
       if (candidates.length === 0) return null;
 
-      const contentEl = document.querySelector<HTMLElement>('.app-content');
+      const contentEl = document.querySelector<HTMLElement>('.note-fs-scroll');
       const contentRect = contentEl
         ? contentEl.getBoundingClientRect()
         : { left: 0, top: 0, right: window.innerWidth, bottom: window.innerHeight };
-      const toolbarBottom = toolbarRef.current?.getBoundingClientRect().bottom ?? 0;
+      const dockRect = toolbarRef.current?.getBoundingClientRect();
       const vpRect = viewportRef.current?.getBoundingClientRect();
 
       const minClipLeft = Math.max(contentRect.left, vpRect ? vpRect.left : 0);
-      const minClipTop = Math.max(contentRect.top, toolbarBottom);
-      const maxClipRight = Math.min(contentRect.right, vpRect ? vpRect.right : window.innerWidth);
+      const minClipTop = contentRect.top;
+      const rightEdgeLimit = dockRect ? dockRect.left - 4 : contentRect.right;
+      const maxClipRight = Math.min(contentRect.right, rightEdgeLimit, vpRect ? vpRect.right : window.innerWidth);
       const maxClipBottom = contentRect.bottom;
 
       let best: { el: HTMLElement; pageId: string; visibleH: number; pageRect: DOMRect; clip: [number, number, number, number] } | null = null;
@@ -498,7 +511,7 @@ const NotesViewComponent: React.FC<NotesViewProps> = ({ timetable, onToast }) =>
 
     pushConfigure();
 
-    const contentEl = document.querySelector<HTMLElement>('.app-content');
+    const contentEl = document.querySelector<HTMLElement>('.note-fs-scroll');
     const vpEl = viewportRef.current;
     contentEl?.addEventListener('scroll', pushRectUpdate, { passive: true });
     vpEl?.addEventListener('scroll', pushRectUpdate, { passive: true });
@@ -524,6 +537,7 @@ const NotesViewComponent: React.FC<NotesViewProps> = ({ timetable, onToast }) =>
     inkSize,
     palmReject,
     zoom,
+    dockExpanded,
   ]);
 
   const folders = useMemo(() => {
@@ -1207,577 +1221,63 @@ const NotesViewComponent: React.FC<NotesViewProps> = ({ timetable, onToast }) =>
     eraser: 'Eraser',
   };
 
-  // === OPENED FULL A4 NOTE / PDF VIEW ===
+  // === OPENED FULL-SCREEN PAPER / PDF DESK WITH FLOATING SIDE CONTROLS ===
   if (activeNote) {
     return (
-      <div className="fade-in">
-        {/* Clean Single-Row Category Dropdown Toolbar */}
-        <div className="notes-toolbar" ref={toolbarRef}>
-          <button
-            type="button"
-            className="dd-trigger"
-            onClick={() => {
-              if (isRecording) void handleToggleRecording();
-              audioPlayerRef.current?.pause();
-              setPlayingMemoId(null);
-              setOpenDropdown(null);
-              setActiveNoteId(null);
-            }}
-          >
-            <ArrowLeft size={14} /> Library
-          </button>
-
-          {/* 1. Mode Dropdown */}
-          <div className="dd-wrap">
-            <button
-              type="button"
-              className={`dd-trigger ${toolMode !== 'type' ? 'active' : ''}`}
-              onClick={() => setOpenDropdown((v) => (v === 'mode' ? null : 'mode'))}
-            >
-              {toolMode === 'type' && <Type size={14} />}
-              {(toolMode === 'pen' || toolMode === 'fountain') && <PenTool size={14} />}
-              {toolMode === 'highlighter' && <Highlighter size={14} />}
-              {toolMode === 'shape' && shapeKind === 'line' && <Minus size={14} />}
-              {toolMode === 'shape' && shapeKind === 'rect' && <Square size={14} />}
-              {toolMode === 'shape' && shapeKind === 'circle' && <Circle size={14} />}
-              {toolMode === 'lasso' && <Lasso size={14} />}
-              {toolMode === 'eraser' && <Eraser size={14} />}
-              <span>{modeLabels[toolMode]}</span>
-              <ChevronDown size={13} />
-            </button>
-            {openDropdown === 'mode' && (
-              <div className="dd-menu" style={{ minWidth: 210 }}>
-                <button
-                  className={`dd-item ${toolMode === 'type' ? 'selected' : ''}`}
-                  onClick={() => { setToolMode('type'); setOpenDropdown(null); onToast('Type mode active'); }}
-                >
-                  <Type size={15} /> Type (Edit Text)
-                </button>
-                <button
-                  className={`dd-item ${toolMode === 'pen' ? 'selected' : ''}`}
-                  onClick={() => { setToolMode('pen'); setOpenDropdown(null); onToast('Pen mode — smooth stylus ink'); }}
-                >
-                  <PenTool size={15} /> Pen (Smooth Ink)
-                </button>
-                <button
-                  className={`dd-item ${toolMode === 'fountain' ? 'selected' : ''}`}
-                  onClick={() => { setToolMode('fountain'); setOpenDropdown(null); onToast('Fountain pen — variable pressure'); }}
-                >
-                  <PenTool size={15} /> Fountain Pen
-                </button>
-                <button
-                  className={`dd-item ${toolMode === 'highlighter' ? 'selected' : ''}`}
-                  onClick={() => { setToolMode('highlighter'); setOpenDropdown(null); onToast('Highlighter mode'); }}
-                >
-                  <Highlighter size={15} /> Highlighter
-                </button>
-                <button
-                  className={`dd-item ${toolMode === 'lasso' ? 'selected' : ''}`}
-                  onClick={() => { setToolMode('lasso'); setOpenDropdown(null); onToast('Lasso — draw box to select & move'); }}
-                >
-                  <Lasso size={15} /> Lasso (Move Ink)
-                </button>
-                <button
-                  className={`dd-item ${toolMode === 'eraser' ? 'selected' : ''}`}
-                  onClick={() => { setToolMode('eraser'); setOpenDropdown(null); onToast('Eraser — tap ink or shapes'); }}
-                >
-                  <Eraser size={15} /> Stroke Eraser
-                </button>
-                <div style={{ borderTop: '1px solid var(--border-soft)', marginTop: 4, paddingTop: 6 }}>
-                  <div className="muted" style={{ fontSize: '0.68rem', padding: '0 6px 4px' }}>Snap Shape</div>
-                  <div style={{ display: 'flex', gap: 5 }}>
-                    <button
-                      type="button"
-                      className={`btn-soft ${toolMode === 'shape' && shapeKind === 'line' ? 'sakura-active' : ''}`}
-                      style={{ flex: 1, padding: '6px 4px' }}
-                      onClick={() => { setShapeKind('line'); setToolMode('shape'); setOpenDropdown(null); onToast('Shape: Straight Line'); }}
-                      aria-label="Straight line shape"
-                    >
-                      <Minus size={15} />
-                    </button>
-                    <button
-                      type="button"
-                      className={`btn-soft ${toolMode === 'shape' && shapeKind === 'rect' ? 'sakura-active' : ''}`}
-                      style={{ flex: 1, padding: '6px 4px' }}
-                      onClick={() => { setShapeKind('rect'); setToolMode('shape'); setOpenDropdown(null); onToast('Shape: Rectangle'); }}
-                      aria-label="Rectangle shape"
-                    >
-                      <Square size={14} />
-                    </button>
-                    <button
-                      type="button"
-                      className={`btn-soft ${toolMode === 'shape' && shapeKind === 'circle' ? 'sakura-active' : ''}`}
-                      style={{ flex: 1, padding: '6px 4px' }}
-                      onClick={() => { setShapeKind('circle'); setToolMode('shape'); setOpenDropdown(null); onToast('Shape: Circle / Oval'); }}
-                      aria-label="Circle shape"
-                    >
-                      <Circle size={14} />
-                    </button>
-                  </div>
-                </div>
-              </div>
-            )}
-          </div>
-
-          {/* 2. Ink Dropdown */}
-          <div className="dd-wrap">
-            <button
-              type="button"
-              className="dd-trigger"
-              onClick={() => setOpenDropdown((v) => (v === 'ink' ? null : 'ink'))}
-            >
-              <span
-                style={{
-                  width: 11,
-                  height: 11,
-                  borderRadius: '50%',
-                  background: inkColor,
-                  display: 'inline-block',
-                  border: '1.5px solid #FFFFFF',
-                  boxShadow: '0 0 0 1px rgba(74,53,64,0.2)',
-                }}
-              />
-              <span>Ink {inkSize}</span>
-              <ChevronDown size={13} />
-            </button>
-            {openDropdown === 'ink' && (
-              <div className="dd-menu" style={{ padding: 12, minWidth: 215, gap: 10 }}>
-                <div>
-                  <div className="muted" style={{ fontSize: '0.7rem', marginBottom: 6 }}>Ink Color</div>
-                  <div className="color-picker-row">
-                    {INK_COLORS.map((c) => (
-                      <button
-                        key={c.hex}
-                        type="button"
-                        className={`color-swatch ${inkColor === c.hex ? 'selected' : ''}`}
-                        style={{ background: c.hex }}
-                        title={c.label}
-                        aria-label={`${c.label} ink`}
-                        onClick={() => {
-                          setInkColor(c.hex);
-                          if (toolMode === 'type' || toolMode === 'eraser' || toolMode === 'lasso') {
-                            setToolMode('pen');
-                          }
-                        }}
-                      />
-                    ))}
-                  </div>
-                </div>
-                <div>
-                  <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: 4 }}>
-                    <span className="muted" style={{ fontSize: '0.7rem' }}>Stroke Size</span>
-                    <span className="muted" style={{ fontSize: '0.7rem' }}>{inkSize}px</span>
-                  </div>
-                  <input
-                    type="range"
-                    min={1.5}
-                    max={14}
-                    step={0.5}
-                    value={inkSize}
-                    onChange={(e) => setInkSize(Number(e.target.value))}
-                    className="cute-slider"
-                    aria-label="Stylus stroke size"
-                  />
-                </div>
-                <button
-                  type="button"
-                  className={`dd-item ${palmReject ? 'selected' : ''}`}
-                  style={{ border: '1.5px solid var(--border-soft)', justifyContent: 'center' }}
-                  onClick={() => {
-                    const next = !palmReject;
-                    updateStylusOnly(next);
-                    onToast(
-                      next
-                        ? 'Stylus-Only ON: only stylus draws; fingers scroll & pinch-zoom!'
-                        : 'Stylus-Only OFF: both finger & stylus can draw.'
-                    );
-                  }}
-                >
-                  {palmReject ? '✍️ Stylus-Only: On' : '✋ Stylus-Only: Off'}
-                </button>
-                <div style={{ display: 'flex', gap: 6 }}>
-                  <button
-                    type="button"
-                    className="btn-soft"
-                    style={{ flex: 1, padding: '6px 8px', fontSize: '0.74rem' }}
-                    onClick={() => { handleUndoInk(); setOpenDropdown(null); }}
-                  >
-                    <Undo2 size={13} /> Undo
-                  </button>
-                  <button
-                    type="button"
-                    className="btn-soft"
-                    style={{ flex: 1, padding: '6px 8px', fontSize: '0.74rem', color: '#B03558' }}
-                    onClick={() => { handleClearActivePageInk(); setOpenDropdown(null); }}
-                  >
-                    Clear Ink
-                  </button>
-                </div>
-              </div>
-            )}
-          </div>
-
-          {/* 3. Text Formatting Dropdown */}
-          <div className="dd-wrap">
-            <button
-              type="button"
-              className="dd-trigger"
-              onClick={() => setOpenDropdown((v) => (v === 'text' ? null : 'text'))}
-            >
-              <span>Text</span>
-              <ChevronDown size={13} />
-            </button>
-            {openDropdown === 'text' && (
-              <div className="dd-menu" style={{ minWidth: 175 }}>
-                <button className="dd-item" onClick={() => handleFormatText('bold')}>
-                  <strong style={{ width: 16 }}>B</strong> Bold
-                </button>
-                <button className="dd-item" onClick={() => handleFormatText('italic')}>
-                  <em style={{ width: 16 }}>I</em> Italic
-                </button>
-                <button className="dd-item" onClick={() => handleFormatText('underline')}>
-                  <span style={{ textDecoration: 'underline', width: 16 }}>U</span> Underline
-                </button>
-                <button className="dd-item" onClick={() => handleFormatText('insertUnorderedList')}>
-                  <span style={{ width: 16 }}>•</span> Bullet List
-                </button>
-                <button
-                  className="dd-item"
-                  style={{ background: '#FFF6D6', color: '#6E5611' }}
-                  onClick={() => handleFormatText('hiliteColor', '#FFF3A8')}
-                >
-                  Marker Highlight
-                </button>
-              </div>
-            )}
-          </div>
-
-          {/* 4. Stickers Dropdown */}
-          <div className="dd-wrap" style={{ position: 'static' }}>
-            <button
-              type="button"
-              className="dd-trigger"
-              onClick={() => setOpenDropdown((v) => (v === 'stickers' ? null : 'stickers'))}
-            >
-              <Sparkles size={13} />
-              <span>Stickers</span>
-              <ChevronDown size={13} />
-            </button>
-            {openDropdown === 'stickers' && (
-              <div className="dd-menu right" style={{ padding: 10, minWidth: 204, maxWidth: 'calc(100% - 8px)' }}>
-                <div className="muted" style={{ fontSize: '0.68rem', marginBottom: 6, paddingLeft: 2 }}>
-                  Tap to stamp on active page
-                </div>
-                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: 6 }}>
-                  {STICKERS.map((emoji) => (
-                    <button
-                      key={emoji}
-                      type="button"
-                      className="btn-soft"
-                      style={{ padding: '7px 4px', fontSize: '1.15rem', borderRadius: 12 }}
-                      onClick={() => handleAddSticker(emoji)}
-                    >
-                      {emoji}
-                    </button>
-                  ))}
-                </div>
-              </div>
-            )}
-          </div>
-
-          {/* 5. Page, Voice Memo & Export PDF Dropdown */}
-          <div className="dd-wrap" style={{ position: 'static' }}>
-            <button
-              type="button"
-              className={`dd-trigger ${isRecording ? 'active' : ''}`}
-              onClick={() => setOpenDropdown((v) => (v === 'page' ? null : 'page'))}
-            >
-              <span>
-                {isRecording ? `Rec ${formatSec(recSec)}` : 'Page'}
-              </span>
-              <ChevronDown size={13} />
-            </button>
-            {openDropdown === 'page' && (
-              <div className="dd-menu right" style={{ padding: 11, minWidth: 218, maxWidth: 'calc(100% - 8px)', gap: 8 }}>
-                {!activeNote.isPdf && (
-                  <>
-                    <div className="muted" style={{ fontSize: '0.7rem' }}>Paper Style</div>
-                    <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 5 }}>
-                      {(['plain', 'lined', 'dotted', 'grid'] as PaperStyle[]).map((st) => (
-                        <button
-                          key={st}
-                          type="button"
-                          className={`btn-soft ${activeNote.paper === st ? 'sakura-active' : ''}`}
-                          style={{ padding: '6px 8px', fontSize: '0.73rem', textTransform: 'capitalize' }}
-                          onClick={() => {
-                            persistNote({ ...activeNote, paper: st, updatedAt: Date.now() }, true);
-                            setOpenDropdown(null);
-                          }}
-                        >
-                          {st}
-                        </button>
-                      ))}
-                    </div>
-                    <button
-                      type="button"
-                      className={`dd-item ${activeNote.darkPaper ? 'selected' : ''}`}
-                      style={{ border: '1.5px solid var(--border-soft)', justifyContent: 'center', marginTop: 2 }}
-                      onClick={() => {
-                        const next = !activeNote.darkPaper;
-                        persistNote({ ...activeNote, darkPaper: next, updatedAt: Date.now() }, true);
-                        onToast(next ? 'Dark Paper Mode ON — cozy night studying 🌙' : 'Light Paper Mode ON ☀️');
-                      }}
-                    >
-                      {activeNote.darkPaper ? '🌙 Dark Paper: On' : '☀️ Dark Paper: Off'}
-                    </button>
-                  </>
-                )}
-
-                <div>
-                  <div className="muted" style={{ fontSize: '0.7rem', marginBottom: 4 }}>Note Color</div>
-                  <div className="color-picker-row">
-                    {(Object.keys(PASTEL_PALETTE) as PastelColor[]).map((c) => (
-                      <button
-                        key={c}
-                        type="button"
-                        className={`color-swatch ${activeNote.color === c ? 'selected' : ''}`}
-                        style={{ background: PASTEL_PALETTE[c].dot, width: 20, height: 20 }}
-                        onClick={() => persistNote({ ...activeNote, color: c, updatedAt: Date.now() }, true)}
-                        aria-label={PASTEL_PALETTE[c].label}
-                      />
-                    ))}
-                  </div>
-                </div>
-
-                <div>
-                  <div className="muted" style={{ fontSize: '0.7rem', marginBottom: 4 }}>Folder</div>
-                  <select
-                    className="select"
-                    style={{ padding: '6px 9px', fontSize: '0.78rem' }}
-                    value={activeNote.folder}
-                    onChange={(e) => persistNote({ ...activeNote, folder: e.target.value, updatedAt: Date.now() }, true)}
-                  >
-                    {DEFAULT_FOLDERS.map((f) => (
-                      <option key={f} value={f}>{f}</option>
-                    ))}
-                  </select>
-                </div>
-
-                {timetableSubjects.length > 0 && (
-                  <div>
-                    <div className="muted" style={{ fontSize: '0.7rem', marginBottom: 4 }}>Link Timetable Subject</div>
-                    <select
-                      className="select"
-                      style={{ padding: '6px 9px', fontSize: '0.78rem' }}
-                      value={activeNote.linkedSubject || ''}
-                      onChange={(e) =>
-                        persistNote(
-                          { ...activeNote, linkedSubject: e.target.value || undefined, updatedAt: Date.now() },
-                          true
-                        )
-                      }
-                    >
-                      <option value="">None</option>
-                      {timetableSubjects.map((sub) => (
-                        <option key={sub} value={sub}>{sub}</option>
-                      ))}
-                    </select>
-                  </div>
-                )}
-
-                <button
-                  type="button"
-                  className="btn-soft sakura-active"
-                  style={{ padding: '7px 10px', fontSize: '0.76rem', width: '100%' }}
-                  onClick={() => void handleToggleRecording()}
-                >
-                  <Mic size={14} /> {isRecording ? `Stop Recording (${formatSec(recSec)})` : 'Record Voice Memo'}
-                </button>
-                <button
-                  type="button"
-                  className="btn-soft"
-                  style={{ padding: '7px 10px', fontSize: '0.76rem', width: '100%' }}
-                  disabled={exportingPdf}
-                  onClick={() => void handleExportPdf()}
-                >
-                  <Download size={14} /> {exportingPdf ? 'Exporting PDF…' : 'Export as PDF'}
-                </button>
+      <div className={`note-fs-shell ${activeNote.darkPaper && !activeNote.isPdf ? 'dark-desk' : ''}`}>
+        {/* 1. Single full-screen vertical scroll container giving ~95% of the screen to paper */}
+        <div className="note-fs-scroll">
+          {/* Attached Voice Memos (only shown when recording or memos exist) */}
+          {(isRecording || (activeNote.memos && activeNote.memos.length > 0)) && (
+            <div className="note-fs-memos">
+              {isRecording && (
                 <button
                   type="button"
                   className="btn-primary"
-                  style={{ padding: '8px 12px', fontSize: '0.78rem', width: '100%' }}
-                  onClick={() => { handleAddPage(); setOpenDropdown(null); }}
+                  style={{ padding: '6px 11px', fontSize: '0.72rem' }}
+                  onClick={() => void handleToggleRecording()}
                 >
-                  <FilePlus2 size={14} /> Add A4 Page
-                </button>
-              </div>
-            )}
-          </div>
-        </div>
-
-        {/* Attached Voice Memos Strip */}
-        {(isRecording || (activeNote.memos && activeNote.memos.length > 0)) && (
-          <div style={{ display: 'flex', flexWrap: 'wrap', gap: 7, marginBottom: 10 }}>
-            {isRecording && (
-              <button
-                type="button"
-                className="btn-primary"
-                style={{ padding: '7px 12px', fontSize: '0.74rem' }}
-                onClick={() => void handleToggleRecording()}
-              >
-                <span className="live-dot" style={{ background: '#FFFFFF' }} /> Stop Recording ({formatSec(recSec)})
-              </button>
-            )}
-            {(activeNote.memos || []).map((memo) => (
-              <div
-                key={memo.id}
-                style={{
-                  display: 'inline-flex',
-                  alignItems: 'center',
-                  gap: 6,
-                  padding: '5px 10px',
-                  borderRadius: 999,
-                  background: 'var(--lavender-soft)',
-                  border: '1.5px solid var(--lavender)',
-                  color: 'var(--lavender-deep)',
-                  fontSize: '0.73rem',
-                  fontWeight: 700,
-                }}
-              >
-                <button
-                  type="button"
-                  onClick={() => handlePlayMemo(memo)}
-                  style={{ border: 'none', background: 'transparent', color: 'inherit', cursor: 'pointer', display: 'inline-flex', alignItems: 'center', gap: 4, fontFamily: 'inherit', fontWeight: 700, padding: 0 }}
-                >
-                  <Play size={12} /> {playingMemoId === memo.id ? 'Pause' : memo.label} · {formatSec(memo.durationSec)}
-                </button>
-                <button
-                  type="button"
-                  onClick={() => handleDeleteMemo(memo.id)}
-                  aria-label="Delete voice memo"
-                  style={{ border: 'none', background: 'transparent', color: '#B03558', cursor: 'pointer', padding: 0, display: 'grid', placeItems: 'center' }}
-                >
-                  <Trash2 size={12} />
-                </button>
-              </div>
-            ))}
-          </div>
-        )}
-
-        {/* Desk with Unlimited Stacked A4 Pages */}
-        <div className="a4-desk">
-          <div
-            style={{
-              width: '100%',
-              maxWidth: 680,
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'space-between',
-              gap: 8,
-              flexWrap: 'wrap',
-              padding: '0 4px',
-            }}
-          >
-            <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
-              <span
-                className="badge"
-                style={{
-                  background: PASTEL_PALETTE[activeNote.color].bg,
-                  color: PASTEL_PALETTE[activeNote.color].text,
-                }}
-              >
-                {activeNote.isPdf ? '📄 PDF' : activeNote.folder}
-              </span>
-              {activeNote.linkedSubject && (
-                <span className="badge lavender">🔗 {activeNote.linkedSubject}</span>
-              )}
-              <span className="badge mint">
-                {activeNote.pages.length} page{activeNote.pages.length === 1 ? '' : 's'} · Auto-saved
-              </span>
-              <button
-                type="button"
-                className={`btn-soft ${palmReject ? 'sakura-active' : ''}`}
-                style={{ padding: '4px 9px', fontSize: '0.67rem' }}
-                onClick={() => {
-                  const next = !palmReject;
-                  updateStylusOnly(next);
-                  onToast(
-                    next
-                      ? 'Stylus-Only ON: only stylus draws; fingers scroll & pinch-zoom!'
-                      : 'Stylus-Only OFF: both finger & stylus can draw.'
-                  );
-                }}
-                title="Toggle Stylus-Only writing (fingers scroll & zoom)"
-              >
-                {palmReject ? '✍️ Stylus Only' : '✋ Touch + Pen'}
-              </button>
-              {nativeInkAvailable && (
-                <button
-                  type="button"
-                  className={`btn-soft ${nativeInkEnabled ? 'active' : ''}`}
-                  style={{ padding: '4px 9px', fontSize: '0.67rem' }}
-                  onClick={toggleNativeInk}
-                  title="Toggle Level 2 Native Android Jetpack Ink engine"
-                >
-                  {nativeInkEnabled ? '⚡ Native Ink' : 'Web Ink'}
+                  <span className="live-dot" style={{ background: '#FFFFFF' }} /> Stop Rec ({formatSec(recSec)})
                 </button>
               )}
+              {(activeNote.memos || []).map((memo) => (
+                <div
+                  key={memo.id}
+                  style={{
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    gap: 6,
+                    padding: '4px 9px',
+                    borderRadius: 999,
+                    background: 'var(--lavender-soft)',
+                    border: '1.5px solid var(--lavender)',
+                    color: 'var(--lavender-deep)',
+                    fontSize: '0.7rem',
+                    fontWeight: 700,
+                  }}
+                >
+                  <button
+                    type="button"
+                    onClick={() => handlePlayMemo(memo)}
+                    style={{ border: 'none', background: 'transparent', color: 'inherit', cursor: 'pointer', display: 'inline-flex', alignItems: 'center', gap: 4, fontFamily: 'inherit', fontWeight: 700, padding: 0 }}
+                  >
+                    <Play size={11} /> {playingMemoId === memo.id ? 'Pause' : memo.label} · {formatSec(memo.durationSec)}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => handleDeleteMemo(memo.id)}
+                    aria-label="Delete voice memo"
+                    style={{ border: 'none', background: 'transparent', color: '#B03558', cursor: 'pointer', padding: 0, display: 'grid', placeItems: 'center' }}
+                  >
+                    <Trash2 size={11} />
+                  </button>
+                </div>
+              ))}
             </div>
-            <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
-              <div
-                style={{
-                  display: 'inline-flex',
-                  alignItems: 'center',
-                  gap: 2,
-                  background: '#FFFFFF',
-                  border: '1.5px solid var(--border-soft)',
-                  borderRadius: 999,
-                  padding: '2px 5px',
-                  fontSize: '0.7rem',
-                  fontWeight: 700,
-                }}
-                aria-label="Page zoom controls"
-              >
-                <button
-                  type="button"
-                  onClick={() => setZoom((z) => Math.max(0.75, Math.round((z - 0.25) * 100) / 100))}
-                  style={{ border: 'none', background: 'transparent', color: 'var(--cocoa)', cursor: 'pointer', padding: '2px 6px', fontWeight: 700 }}
-                  aria-label="Zoom out"
-                >
-                  −
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setZoom(1)}
-                  style={{ border: 'none', background: 'transparent', color: 'var(--cocoa)', cursor: 'pointer', padding: '2px 4px', fontFamily: 'inherit', fontWeight: 700, fontSize: '0.68rem' }}
-                  title="Reset zoom to 100%"
-                >
-                  {Math.round(zoom * 100)}%
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setZoom((z) => Math.min(2.5, Math.round((z + 0.25) * 100) / 100))}
-                  style={{ border: 'none', background: 'transparent', color: 'var(--cocoa)', cursor: 'pointer', padding: '2px 6px', fontWeight: 700 }}
-                  aria-label="Zoom in"
-                >
-                  +
-                </button>
-              </div>
-              <button
-                type="button"
-                className="btn-soft sakura-active"
-                style={{ padding: '6px 12px', fontSize: '0.74rem' }}
-                onClick={handleAddPage}
-              >
-                <Plus size={14} /> Add Page
-              </button>
-            </div>
-          </div>
+          )}
 
-          <div
-            ref={viewportRef}
-            className="a4-zoom-viewport"
-          >
+          {/* Full-screen Zoom & Pan Paper Stage */}
+          <div ref={viewportRef} className="a4-zoom-viewport">
             <div
               ref={spacerRef}
               className="a4-zoom-spacer"
@@ -1827,14 +1327,516 @@ const NotesViewComponent: React.FC<NotesViewProps> = ({ timetable, onToast }) =>
             </div>
           </div>
 
+          <div style={{ display: 'flex', justifyContent: 'center', marginTop: 14 }}>
+            <button
+              type="button"
+              className="btn-soft"
+              style={{
+                borderStyle: 'dashed',
+                borderColor: 'var(--sakura)',
+                color: 'var(--sakura-deep)',
+                background: 'rgba(255,255,255,0.88)',
+                padding: '7px 14px',
+                fontSize: '0.76rem',
+              }}
+              onClick={handleAddPage}
+            >
+              <FilePlus2 size={14} /> Add Another Page
+            </button>
+          </div>
+        </div>
+
+        {/* 2. Minimal Top-Left Floating Back Pill */}
+        <div className="note-fs-topleft">
           <button
             type="button"
-            className="btn-soft"
-            style={{ borderStyle: 'dashed', borderColor: 'var(--sakura)', color: 'var(--sakura-deep)' }}
-            onClick={handleAddPage}
+            className="note-fs-fab"
+            onClick={() => {
+              flushPendingSave();
+              if (isRecording) void handleToggleRecording();
+              audioPlayerRef.current?.pause();
+              setPlayingMemoId(null);
+              setOpenDropdown(null);
+              setActiveNoteId(null);
+            }}
+            title="Back to Notes Library"
+            aria-label="Back to Notes Library"
           >
-            <FilePlus2 size={15} /> Add Another A4 Page (No Limit)
+            <ArrowLeft size={16} />
           </button>
+          <span className="note-fs-chip">
+            {activeNote.isPdf ? 'PDF' : activeNote.folder} · {activeNote.pages.length}p
+          </span>
+        </div>
+
+        {/* 3. Minimal Bottom-Left Floating Zoom Pill */}
+        <div className="note-fs-zoom" aria-label="Page zoom controls">
+          <button
+            type="button"
+            onClick={() => setZoom((z) => Math.max(0.75, Math.round((z - 0.25) * 100) / 100))}
+            aria-label="Zoom out"
+          >
+            −
+          </button>
+          <button
+            type="button"
+            className="zoom-val"
+            onClick={() => setZoom(1)}
+            title="Reset zoom to 100%"
+          >
+            {Math.round(zoom * 100)}%
+          </button>
+          <button
+            type="button"
+            onClick={() => setZoom((z) => Math.min(2.5, Math.round((z + 0.25) * 100) / 100))}
+            aria-label="Zoom in"
+          >
+            +
+          </button>
+        </div>
+
+        {/* 4. Collapsible Right-Side Vertical Floating Tool Dock */}
+        <div className="note-fs-dock" ref={toolbarRef}>
+          <button
+            type="button"
+            className="note-dock-btn subtle"
+            onClick={() => {
+              setOpenDropdown(null);
+              setDockExpanded((v) => !v);
+            }}
+            title={dockExpanded ? 'Hide tools' : 'Show tools'}
+            aria-label={dockExpanded ? 'Hide tools' : 'Show tools'}
+          >
+            {dockExpanded ? <ChevronRight size={15} /> : <ChevronLeft size={16} />}
+          </button>
+
+          {dockExpanded && (
+            <>
+              {/* Mode Button */}
+              <button
+                type="button"
+                className={`note-dock-btn ${toolMode !== 'type' ? 'active' : ''}`}
+                onClick={() => setOpenDropdown((v) => (v === 'mode' ? null : 'mode'))}
+                title={`Mode: ${modeLabels[toolMode]}`}
+                aria-label={`Mode: ${modeLabels[toolMode]}`}
+              >
+                {toolMode === 'type' && <Type size={16} />}
+                {(toolMode === 'pen' || toolMode === 'fountain') && <PenTool size={16} />}
+                {toolMode === 'highlighter' && <Highlighter size={16} />}
+                {toolMode === 'shape' && shapeKind === 'line' && <Minus size={16} />}
+                {toolMode === 'shape' && shapeKind === 'rect' && <Square size={15} />}
+                {toolMode === 'shape' && shapeKind === 'circle' && <Circle size={15} />}
+                {toolMode === 'lasso' && <Lasso size={16} />}
+                {toolMode === 'eraser' && <Eraser size={16} />}
+              </button>
+
+              {/* Ink Color & Size Button */}
+              <button
+                type="button"
+                className={`note-dock-btn ${openDropdown === 'ink' ? 'active' : ''}`}
+                onClick={() => setOpenDropdown((v) => (v === 'ink' ? null : 'ink'))}
+                title={`Ink (${inkSize}px)`}
+                aria-label={`Ink (${inkSize}px)`}
+              >
+                <span
+                  style={{
+                    width: 17,
+                    height: 17,
+                    borderRadius: '50%',
+                    background: inkColor,
+                    display: 'inline-block',
+                    border: '2px solid #FFFFFF',
+                    boxShadow: '0 0 0 1.5px rgba(74,53,64,0.22)',
+                  }}
+                />
+              </button>
+
+              {/* Text Formatting Button */}
+              <button
+                type="button"
+                className={`note-dock-btn ${openDropdown === 'text' ? 'active' : ''}`}
+                onClick={() => setOpenDropdown((v) => (v === 'text' ? null : 'text'))}
+                title="Text formatting"
+                aria-label="Text formatting"
+              >
+                <strong style={{ fontSize: '0.88rem', lineHeight: 1 }}>B</strong>
+              </button>
+
+              {/* Stickers Button */}
+              <button
+                type="button"
+                className={`note-dock-btn ${openDropdown === 'stickers' ? 'active' : ''}`}
+                onClick={() => setOpenDropdown((v) => (v === 'stickers' ? null : 'stickers'))}
+                title="Stickers"
+                aria-label="Stickers"
+              >
+                <Sparkles size={16} />
+              </button>
+
+              {/* Quick 1-Tap Stylus-Only Toggle */}
+              <button
+                type="button"
+                className={`note-dock-btn ${palmReject ? 'active' : ''}`}
+                onClick={() => {
+                  const next = !palmReject;
+                  updateStylusOnly(next);
+                  onToast(
+                    next
+                      ? 'Stylus-Only ON: only stylus draws; fingers scroll & pinch-zoom!'
+                      : 'Stylus-Only OFF: both finger & stylus can draw.'
+                  );
+                }}
+                title={palmReject ? 'Stylus-Only ON (fingers scroll & zoom)' : 'Touch + Pen ON'}
+                aria-label="Toggle Stylus-Only mode"
+              >
+                <span style={{ fontSize: '0.92rem', lineHeight: 1 }}>{palmReject ? '✍️' : '✋'}</span>
+              </button>
+
+              {/* Quick 1-Tap Undo */}
+              <button
+                type="button"
+                className="note-dock-btn"
+                onClick={handleUndoInk}
+                title="Undo last stroke"
+                aria-label="Undo last stroke"
+              >
+                <Undo2 size={15} />
+              </button>
+
+              {/* Page, PDF, Voice Memo & More Button */}
+              <button
+                type="button"
+                className={`note-dock-btn ${isRecording || openDropdown === 'page' ? 'active' : ''}`}
+                onClick={() => setOpenDropdown((v) => (v === 'page' ? null : 'page'))}
+                title="Page options & more"
+                aria-label="Page options & more"
+              >
+                <FilePlus2 size={16} />
+              </button>
+            </>
+          )}
+
+          {/* Side Floating Popovers (always open to the LEFT of the right dock — never clipped!) */}
+          {openDropdown === 'mode' && (
+            <div className="note-fs-popover" style={{ minWidth: 210 }}>
+              <div className="muted" style={{ fontSize: '0.7rem', padding: '0 6px 4px' }}>Writing Mode</div>
+              <button
+                className={`dd-item ${toolMode === 'type' ? 'selected' : ''}`}
+                onClick={() => { setToolMode('type'); setOpenDropdown(null); onToast('Scroll / Type mode active'); }}
+              >
+                <Type size={15} /> Scroll / Type
+              </button>
+              <button
+                className={`dd-item ${toolMode === 'pen' ? 'selected' : ''}`}
+                onClick={() => { setToolMode('pen'); setOpenDropdown(null); onToast('Pen mode — smooth stylus ink'); }}
+              >
+                <PenTool size={15} /> Pen (Smooth Ink)
+              </button>
+              <button
+                className={`dd-item ${toolMode === 'fountain' ? 'selected' : ''}`}
+                onClick={() => { setToolMode('fountain'); setOpenDropdown(null); onToast('Fountain pen — variable pressure'); }}
+              >
+                <PenTool size={15} /> Fountain Pen
+              </button>
+              <button
+                className={`dd-item ${toolMode === 'highlighter' ? 'selected' : ''}`}
+                onClick={() => { setToolMode('highlighter'); setOpenDropdown(null); onToast('Highlighter mode'); }}
+              >
+                <Highlighter size={15} /> Highlighter
+              </button>
+              <button
+                className={`dd-item ${toolMode === 'lasso' ? 'selected' : ''}`}
+                onClick={() => { setToolMode('lasso'); setOpenDropdown(null); onToast('Lasso — draw box to select & move'); }}
+              >
+                <Lasso size={15} /> Lasso (Move / Resize)
+              </button>
+              <button
+                className={`dd-item ${toolMode === 'eraser' ? 'selected' : ''}`}
+                onClick={() => { setToolMode('eraser'); setOpenDropdown(null); onToast('Eraser — tap ink or shapes'); }}
+              >
+                <Eraser size={15} /> Stroke Eraser
+              </button>
+              <div style={{ borderTop: '1px solid var(--border-soft)', marginTop: 4, paddingTop: 6 }}>
+                <div className="muted" style={{ fontSize: '0.68rem', padding: '0 6px 4px' }}>Snap Shape</div>
+                <div style={{ display: 'flex', gap: 5 }}>
+                  <button
+                    type="button"
+                    className={`btn-soft ${toolMode === 'shape' && shapeKind === 'line' ? 'sakura-active' : ''}`}
+                    style={{ flex: 1, padding: '6px 4px' }}
+                    onClick={() => { setShapeKind('line'); setToolMode('shape'); setOpenDropdown(null); onToast('Shape: Straight Line'); }}
+                    aria-label="Straight line shape"
+                  >
+                    <Minus size={15} />
+                  </button>
+                  <button
+                    type="button"
+                    className={`btn-soft ${toolMode === 'shape' && shapeKind === 'rect' ? 'sakura-active' : ''}`}
+                    style={{ flex: 1, padding: '6px 4px' }}
+                    onClick={() => { setShapeKind('rect'); setToolMode('shape'); setOpenDropdown(null); onToast('Shape: Rectangle'); }}
+                    aria-label="Rectangle shape"
+                  >
+                    <Square size={14} />
+                  </button>
+                  <button
+                    type="button"
+                    className={`btn-soft ${toolMode === 'shape' && shapeKind === 'circle' ? 'sakura-active' : ''}`}
+                    style={{ flex: 1, padding: '6px 4px' }}
+                    onClick={() => { setShapeKind('circle'); setToolMode('shape'); setOpenDropdown(null); onToast('Shape: Circle / Oval'); }}
+                    aria-label="Circle shape"
+                  >
+                    <Circle size={14} />
+                  </button>
+                </div>
+              </div>
+            </div>
+          )}
+
+          {openDropdown === 'ink' && (
+            <div className="note-fs-popover" style={{ padding: 12, minWidth: 215, gap: 10 }}>
+              <div>
+                <div className="muted" style={{ fontSize: '0.7rem', marginBottom: 6 }}>Ink Color</div>
+                <div className="color-picker-row">
+                  {INK_COLORS.map((c) => (
+                    <button
+                      key={c.hex}
+                      type="button"
+                      className={`color-swatch ${inkColor === c.hex ? 'selected' : ''}`}
+                      style={{ background: c.hex }}
+                      title={c.label}
+                      aria-label={`${c.label} ink`}
+                      onClick={() => {
+                        setInkColor(c.hex);
+                        if (toolMode === 'type' || toolMode === 'eraser' || toolMode === 'lasso') {
+                          setToolMode('pen');
+                        }
+                      }}
+                    />
+                  ))}
+                </div>
+              </div>
+              <div>
+                <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: 4 }}>
+                  <span className="muted" style={{ fontSize: '0.7rem' }}>Stroke Size</span>
+                  <span className="muted" style={{ fontSize: '0.7rem' }}>{inkSize}px</span>
+                </div>
+                <input
+                  type="range"
+                  min={1.5}
+                  max={14}
+                  step={0.5}
+                  value={inkSize}
+                  onChange={(e) => setInkSize(Number(e.target.value))}
+                  className="cute-slider"
+                  aria-label="Stylus stroke size"
+                />
+              </div>
+              <button
+                type="button"
+                className={`dd-item ${palmReject ? 'selected' : ''}`}
+                style={{ border: '1.5px solid var(--border-soft)', justifyContent: 'center' }}
+                onClick={() => {
+                  const next = !palmReject;
+                  updateStylusOnly(next);
+                  onToast(
+                    next
+                      ? 'Stylus-Only ON: only stylus draws; fingers scroll & pinch-zoom!'
+                      : 'Stylus-Only OFF: both finger & stylus can draw.'
+                  );
+                }}
+              >
+                {palmReject ? '✍️ Stylus-Only: On' : '✋ Stylus-Only: Off'}
+              </button>
+              {nativeInkAvailable && (
+                <button
+                  type="button"
+                  className={`dd-item ${nativeInkEnabled ? 'selected' : ''}`}
+                  style={{ border: '1.5px solid var(--border-soft)', justifyContent: 'center' }}
+                  onClick={toggleNativeInk}
+                >
+                  {nativeInkEnabled ? '⚡ Native Jetpack Ink: On' : 'Web Canvas Ink: On'}
+                </button>
+              )}
+              <div style={{ display: 'flex', gap: 6 }}>
+                <button
+                  type="button"
+                  className="btn-soft"
+                  style={{ flex: 1, padding: '6px 8px', fontSize: '0.74rem' }}
+                  onClick={() => { handleUndoInk(); setOpenDropdown(null); }}
+                >
+                  <Undo2 size={13} /> Undo
+                </button>
+                <button
+                  type="button"
+                  className="btn-soft"
+                  style={{ flex: 1, padding: '6px 8px', fontSize: '0.74rem', color: '#B03558' }}
+                  onClick={() => { handleClearActivePageInk(); setOpenDropdown(null); }}
+                >
+                  Clear Ink
+                </button>
+              </div>
+            </div>
+          )}
+
+          {openDropdown === 'text' && (
+            <div className="note-fs-popover" style={{ minWidth: 175 }}>
+              <button className="dd-item" onClick={() => handleFormatText('bold')}>
+                <strong style={{ width: 16 }}>B</strong> Bold
+              </button>
+              <button className="dd-item" onClick={() => handleFormatText('italic')}>
+                <em style={{ width: 16 }}>I</em> Italic
+              </button>
+              <button className="dd-item" onClick={() => handleFormatText('underline')}>
+                <span style={{ textDecoration: 'underline', width: 16 }}>U</span> Underline
+              </button>
+              <button className="dd-item" onClick={() => handleFormatText('insertUnorderedList')}>
+                <span style={{ width: 16 }}>•</span> Bullet List
+              </button>
+              <button
+                className="dd-item"
+                style={{ background: '#FFF6D6', color: '#6E5611' }}
+                onClick={() => handleFormatText('hiliteColor', '#FFF3A8')}
+              >
+                Marker Highlight
+              </button>
+            </div>
+          )}
+
+          {openDropdown === 'stickers' && (
+            <div className="note-fs-popover" style={{ padding: 10, minWidth: 204 }}>
+              <div className="muted" style={{ fontSize: '0.68rem', marginBottom: 6, paddingLeft: 2 }}>
+                Tap to stamp on active page
+              </div>
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: 6 }}>
+                {STICKERS.map((emoji) => (
+                  <button
+                    key={emoji}
+                    type="button"
+                    className="btn-soft"
+                    style={{ padding: '7px 4px', fontSize: '1.15rem', borderRadius: 12 }}
+                    onClick={() => handleAddSticker(emoji)}
+                  >
+                    {emoji}
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
+
+          {openDropdown === 'page' && (
+            <div className="note-fs-popover" style={{ padding: 11, minWidth: 220, gap: 8 }}>
+              {!activeNote.isPdf && (
+                <>
+                  <div className="muted" style={{ fontSize: '0.7rem' }}>Paper Style</div>
+                  <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 5 }}>
+                    {(['plain', 'lined', 'dotted', 'grid'] as PaperStyle[]).map((st) => (
+                      <button
+                        key={st}
+                        type="button"
+                        className={`btn-soft ${activeNote.paper === st ? 'sakura-active' : ''}`}
+                        style={{ padding: '6px 8px', fontSize: '0.73rem', textTransform: 'capitalize' }}
+                        onClick={() => {
+                          persistNote({ ...activeNote, paper: st, updatedAt: Date.now() }, true);
+                          setOpenDropdown(null);
+                        }}
+                      >
+                        {st}
+                      </button>
+                    ))}
+                  </div>
+                  <button
+                    type="button"
+                    className={`dd-item ${activeNote.darkPaper ? 'selected' : ''}`}
+                    style={{ border: '1.5px solid var(--border-soft)', justifyContent: 'center', marginTop: 2 }}
+                    onClick={() => {
+                      const next = !activeNote.darkPaper;
+                      persistNote({ ...activeNote, darkPaper: next, updatedAt: Date.now() }, true);
+                      onToast(next ? 'Dark Paper Mode ON — cozy night studying 🌙' : 'Light Paper Mode ON ☀️');
+                    }}
+                  >
+                    {activeNote.darkPaper ? '🌙 Dark Paper: On' : '☀️ Dark Paper: Off'}
+                  </button>
+                </>
+              )}
+
+              <div>
+                <div className="muted" style={{ fontSize: '0.7rem', marginBottom: 4 }}>Note Color</div>
+                <div className="color-picker-row">
+                  {(Object.keys(PASTEL_PALETTE) as PastelColor[]).map((c) => (
+                    <button
+                      key={c}
+                      type="button"
+                      className={`color-swatch ${activeNote.color === c ? 'selected' : ''}`}
+                      style={{ background: PASTEL_PALETTE[c].dot, width: 20, height: 20 }}
+                      onClick={() => persistNote({ ...activeNote, color: c, updatedAt: Date.now() }, true)}
+                      aria-label={PASTEL_PALETTE[c].label}
+                    />
+                  ))}
+                </div>
+              </div>
+
+              <div>
+                <div className="muted" style={{ fontSize: '0.7rem', marginBottom: 4 }}>Folder</div>
+                <select
+                  className="select"
+                  style={{ padding: '6px 9px', fontSize: '0.78rem' }}
+                  value={activeNote.folder}
+                  onChange={(e) => persistNote({ ...activeNote, folder: e.target.value, updatedAt: Date.now() }, true)}
+                >
+                  {DEFAULT_FOLDERS.map((f) => (
+                    <option key={f} value={f}>{f}</option>
+                  ))}
+                </select>
+              </div>
+
+              {timetableSubjects.length > 0 && (
+                <div>
+                  <div className="muted" style={{ fontSize: '0.7rem', marginBottom: 4 }}>Link Timetable Subject</div>
+                  <select
+                    className="select"
+                    style={{ padding: '6px 9px', fontSize: '0.78rem' }}
+                    value={activeNote.linkedSubject || ''}
+                    onChange={(e) =>
+                      persistNote(
+                        { ...activeNote, linkedSubject: e.target.value || undefined, updatedAt: Date.now() },
+                        true
+                      )
+                    }
+                  >
+                    <option value="">None</option>
+                    {timetableSubjects.map((sub) => (
+                      <option key={sub} value={sub}>{sub}</option>
+                    ))}
+                  </select>
+                </div>
+              )}
+
+              <button
+                type="button"
+                className="btn-soft sakura-active"
+                style={{ padding: '7px 10px', fontSize: '0.76rem', width: '100%' }}
+                onClick={() => void handleToggleRecording()}
+              >
+                <Mic size={14} /> {isRecording ? `Stop Recording (${formatSec(recSec)})` : 'Record Voice Memo'}
+              </button>
+              <button
+                type="button"
+                className="btn-soft"
+                style={{ padding: '7px 10px', fontSize: '0.76rem', width: '100%' }}
+                disabled={exportingPdf}
+                onClick={() => void handleExportPdf()}
+              >
+                <Download size={14} /> {exportingPdf ? 'Exporting PDF…' : 'Export as PDF'}
+              </button>
+              <button
+                type="button"
+                className="btn-primary"
+                style={{ padding: '8px 12px', fontSize: '0.78rem', width: '100%' }}
+                onClick={() => { handleAddPage(); setOpenDropdown(null); }}
+              >
+                <FilePlus2 size={14} /> Add A4 Page
+              </button>
+            </div>
+          )}
         </div>
       </div>
     );
